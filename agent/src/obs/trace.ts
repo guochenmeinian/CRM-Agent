@@ -1,9 +1,9 @@
 /**
  * 可观测：OpenTelemetry 埋点，OTLP 导出到 Langfuse（也可以换成任何收 OTLP 的后端，比如 Phoenix）。
  *
- * 一次对话轮 / 一道评测题 = 一条 trace：
+ * 一道题的一次运行 = 一条 trace：
  *
- *   chat | eval            根：会话 id、用户、题目、输入输出、判分
+ *   eval                   根：批次（session）、用户、题目、输入输出、判分
  *   └─ agent               pi Agent 跑一轮
  *      ├─ generation       每次模型调用：上下文、回复、用量（含缓存命中）、费用、首 token 时间
  *      ├─ tool <name>      每次工具调用：参数、结果、是否出错

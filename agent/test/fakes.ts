@@ -43,7 +43,7 @@ export class FakeAppWorld {
         if (code.includes("raise")) return out('Execution failed. Traceback:\n  File "<python-input>", line 1\nException: boom');
         if (code.includes("like_song")) t!.likes += 1;
         if (code.includes("complete_task")) t!.completed = true;
-        return out(code.includes("big_output") ? "z".repeat(20_000) : code.includes("like_song") ? "liked" : "");
+        return out(code.includes("big_output") ? "z".repeat(20_000) : code.includes("like_song") ? "liked" : "Execution successful.");   // 真服务没有打印输出时也是这句
       }
       case "/task_completed":
         return out(!!t?.completed);
@@ -121,14 +121,15 @@ type Step = ["tool", string, Record<string, unknown>] | ["answer", string] | ["f
  * 某次调用的结果带 terminate（代码里交了卷）就提前结束，和 pi 的行为一致。
  */
 export class FakeAgent {
-  seen: Array<{ systemPrompt: string; prompt: string; tools: string[]; history: unknown[]; model: string }> = [];
+  /** prompt = 这一轮的最后一条消息（题目），preamble = 它之前的提示词消息 */
+  seen: Array<{ preamble: string; prompt: string; model: string; history: unknown[] }> = [];
   constructor(public script: Step[][]) {}
 
   runner: TurnRunner = async (req: TurnRequest): Promise<TurnResult> => {
     const history = req.history ?? [];
-    this.seen.push({ systemPrompt: req.systemPrompt, prompt: req.prompt, tools: req.tools.map((t) => t.name),
-      history: [...history], model: req.model.id });
-    const fresh: Array<{ role: string; text: string }> = [{ role: "user", text: req.prompt }];
+    const prompt = req.messages.at(-1)!.content;
+    this.seen.push({ preamble: req.messages.slice(0, -1).map((m) => m.content).join(""), prompt, model: req.model.id, history });
+    const fresh: Array<{ role: string; text: string }> = [{ role: "user", text: prompt }];
     let answer = "";
     req.onEvent?.({ type: "step_start", step: 1 });
     for (const step of this.script.shift() ?? [["answer", "done"]]) {
@@ -150,19 +151,17 @@ export class FakeAgent {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // ------------------------------------------------------------------ 假模型（驱动真实的 pi Agent）
-export type Call = { name: string; arguments: Record<string, unknown> };
 const usage = { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 
-function reply(model: any, text: string, calls: Call[] = []) {
-  const content = [...(text ? [{ type: "text", text }] : []),
-    ...calls.map((c, i) => ({ type: "toolCall", id: `call_${Math.random().toString(36).slice(2)}_${i}`, ...c }))];
+function reply(model: any, text: string) {
+  const content = text ? [{ type: "text", text }] : [];
   return { role: "assistant", content, api: model.api, provider: model.provider, model: model.id, usage,
-    stopReason: calls.length ? "toolUse" : "stop", timestamp: Date.now() };
+    stopReason: "stop", timestamp: Date.now() };
 }
 
-/** 每次被调用按剧本给一条回复；"fail" 表示这次调用在出内容之前就报错 */
-export function fakeRegistry(script: Array<Call[] | string | "fail">, seen: any[] = []): ModelRegistry {
+/** 假模型：按剧本依次回复一段文字（"fail" = 这次调用报错），剧本用完就一直回 "done" */
+export function fakeRegistry(script: Array<string | "fail">, seen: any[] = []): ModelRegistry {
   const model = { id: "fake", name: "fake", api: "openai-completions", provider: "main", baseUrl: "http://x",
     reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 128000, maxTokens: 4096 };
@@ -175,7 +174,7 @@ export function fakeRegistry(script: Array<Call[] | string | "fail">, seen: any[
         s.push({ type: "error", reason: "error", error: { ...reply(m, ""), stopReason: "error", errorMessage: "502" } } as any);
         return;
       }
-      const msg = typeof step === "string" ? reply(m, step) : reply(m, "", step);
+      const msg = reply(m, step);
       s.push({ type: "start", partial: { ...msg, content: [] } } as any);
       s.push({ type: "done", reason: msg.stopReason, message: msg } as any);
     });

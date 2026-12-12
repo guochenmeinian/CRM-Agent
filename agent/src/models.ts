@@ -87,7 +87,7 @@ function piModel(m: ModelOption): Model<"openai-completions"> {
     id: m.id, name: m.id, api: "openai-completions", provider: m.provider, baseUrl: m.baseUrl,
     reasoning: false, input: ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 128000, maxTokens: 16384,   // 每次调用另由 harness/tools.ts 显式传
+    contextWindow: 128000, maxTokens: 16384,   // 每次调用另由 harness/model.ts 显式传
     // 通用 OpenAI 兼容网关：普通 system 角色，不发 reasoning_effort / store
     compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, supportsStore: false },
   };

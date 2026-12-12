@@ -7,7 +7,7 @@
 import { stamp, type Db } from "./db.js";
 
 export const SUMMARY_KEYS = ["run_id", "task_id", "scenario", "split", "difficulty", "model", "passed", "completed",
-  "checks_passed", "checks_total", "tool_calls", "tool_errors", "steps", "ms", "tokens", "cost", "error", "tag", "created_at", "free", "instruction"] as const;
+  "checks_passed", "checks_total", "tool_calls", "tool_errors", "steps", "ms", "tokens", "cost", "error", "tag", "created_at", "free", "instruction", "thread", "parent"] as const;
 export const HEX_ID = /^[0-9a-f]{32}$/;
 
 export type RunRecord = Record<string, any> & { run_id: string; task_id: string };
@@ -15,7 +15,7 @@ export type RunRecord = Record<string, any> & { run_id: string; task_id: string 
 export const summary = (r: RunRecord) => Object.fromEntries(SUMMARY_KEYS.map((k) => [k, r[k] ?? null]));
 
 /** 一轮里属于“回答”的字段，其余是题目和指标 */
-const ANSWER_KEYS = ["answer", "error", "calls", "transcript", "usage", "checks", "changes", "tokens", "cost", "ms", "model"] as const;
+const ANSWER_KEYS = ["answer", "error", "calls", "transcript", "usage", "checks", "changes", "context", "replay", "tokens", "cost", "ms", "model"] as const;
 
 export class RunStore {
   constructor(private readonly db: Db) {}
@@ -27,7 +27,7 @@ export class RunStore {
       { id: r.run_id, kind: "eval", domain: r.split ?? "", task_id: r.task_id, model: r.model ?? "",
         tag: r.tag || null, title: String(r.instruction ?? "").slice(0, 40), turns: 1, passed: !!r.passed, created_at: at, updated_at: at },
       summary(r),
-      { instruction: r.instruction ?? "", ...(r.system_prompt ? { system_prompt: r.system_prompt } : {}) },
+      { instruction: r.instruction ?? "", ...(r.prompt ? { prompt: r.prompt } : {}) },
       [{ role: "user", text: r.instruction ?? "", at }, { role: "assistant", text: r.answer ?? "", ...answer, at }],
     );
   }
@@ -42,6 +42,23 @@ export class RunStore {
     const latest = new Map<string, RunRecord>();
     for (const r of await this.list("", tag, 0)) if (!latest.has(r.task_id)) latest.set(r.task_id, r);
     return latest;
+  }
+
+  /** 一段多轮对话的每一轮，按先后 */
+  async thread(id: string): Promise<RunRecord[]> {
+    const turns = (await this.list("", "", 0)).filter((r) => (r.thread || r.run_id) === id);
+    // 按 parent 串起来（同一秒里的两轮时间戳分不出先后）
+    const next = new Map(turns.map((r) => [r.parent ?? "", r]));
+    const chain: RunRecord[] = [];
+    for (let r = next.get(""); r && chain.length < turns.length; r = next.get(r.run_id)) chain.push(r);
+    return (await Promise.all(chain.map((r) => this.get(r.run_id)))).filter((r): r is RunRecord => !!r);
+  }
+
+  /** 删掉一段对话的每一轮；返回删了几轮 */
+  async deleteThread(id: string): Promise<number> {
+    const turns = await this.thread(id);
+    for (const r of turns) await this.db.deleteSession(r.run_id);
+    return turns.length;
   }
 
   async get(runId: string): Promise<RunRecord | null> {

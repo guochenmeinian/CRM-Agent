@@ -7,6 +7,7 @@
  *
  * 题号是 <场景>_<变体>，比如 82e2fac_1：一个场景 3 个变体，SGC 按场景统计。
  */
+import type { SeedPatch } from "./db.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -30,6 +31,22 @@ export const scenarioOf = (taskId: string) => taskId.replace(/_\d+$/, "");
 
 const readJson = <T>(p: string): T | null => (existsSync(p) ? JSON.parse(readFileSync(p, "utf-8")) as T : null);
 
+export interface Person {
+  first_name: string; last_name: string; email: string; phone_number: string;
+  /** 以这个人为主角的题数 */
+  tasks: number;
+  /** 自由提问用的世界（题号） */
+  home: string;
+}
+
+export interface Profile extends Person {
+  sex: string; birthday: string;
+  addresses: Array<{ name: string; line: string }>;
+  cards: Array<{ name: string; last4: string; expiry: string }>;
+  /** 存了密码的应用 */
+  accounts: string[];
+}
+
 export interface SeedTable {
   table: string;
   inserted: number; updated: number; deleted: number;
@@ -39,6 +56,7 @@ export interface SeedTable {
 
 export class AppWorldTasks {
   private cache: Map<string, AppWorldTask> | null = null;
+  private peopleCache: Person[] | null = null;
 
   constructor(readonly dataDir: string) {}
 
@@ -84,9 +102,71 @@ export class AppWorldTasks {
   }
 
   /**
+   * 一个人的完整资料：来自他默认世界那道题的 supervisor 补丁（资料、地址、付款卡、各应用的账号）。
+   * 卡号只留后四位，CVV 和密码不返回。
+   */
+  profile(email: string): Profile | null {
+    const p = this.people().find((x) => x.email === email);
+    if (!p) return null;
+    const file = join(this.dataDir, "tasks", p.home, "dbs", "supervisor.jsonl");
+    const out: Profile = { ...p, sex: "", birthday: "", addresses: [], cards: [], accounts: [] };
+    if (!existsSync(file)) return out;
+    for (const line of readFileSync(file, "utf-8").split("\n")) {
+      if (!line.trim()) continue;
+      const [sql, params = []] = JSON.parse(line) as [string, unknown[]];
+      const m = /^INSERT INTO (\w+) \(([^)]*)\)/.exec(sql);
+      if (!m) continue;
+      const row = Object.fromEntries(m[2].split(",").map((c, i) => [c.trim(), params[i]]));
+      if (m[1] === "supervisors") { out.sex = String(row.sex ?? ""); out.birthday = String(row.birthday ?? ""); }
+      else if (m[1] === "addresses") out.addresses.push({ name: String(row.name), line: [row.street_address, row.city, row.state, row.zip_code, row.country].filter(Boolean).join(", ") });
+      else if (m[1] === "payment_cards") out.cards.push({ name: String(row.card_name), last4: String(row.card_number).slice(-4), expiry: `${row.expiry_year}-${String(row.expiry_month).padStart(2, "0")}` });
+      else if (m[1] === "account_passwords") out.accounts.push(String(row.account_name));
+    }
+    return out;
+  }
+
+  /** 这道题的场景补丁有几行（不算 supervisor 和 api_docs）：0 = 只指定了用户 */
+  seedSize(id: string): number {
+    const dir = join(this.dataDir, "tasks", id, "dbs");
+    if (!existsSync(dir)) return 0;
+    let n = 0;
+    for (const file of readdirSync(dir)) {
+      if (!file.endsWith(".jsonl") || file === "api_docs.jsonl" || file === "supervisor.jsonl") continue;
+      n += readFileSync(join(dir, file), "utf-8").split("\n").filter((l) => l.trim() && !l.includes("_fts")).length;
+    }
+    return n;
+  }
+
+  /**
+   * 题库里出现过的人（每道题的 supervisor），按题数从多到少。home 是这个人"最干净"的世界：
+   * 他的题里场景补丁最少的那道（最好是只指定了用户、什么都没放的），自由提问就在这个世界里问。
+   */
+  people(): Person[] {
+    if (this.peopleCache) return this.peopleCache;
+    const by = new Map<string, { p: Person; size: number }>();
+    for (const t of this.load().values()) {
+      const s = t.supervisor;
+      const size = this.seedSize(t.task_id);
+      const cur = by.get(s.email);
+      if (!cur) { by.set(s.email, { p: { ...s, tasks: 1, home: t.task_id }, size }); continue; }
+      cur.p.tasks++;
+      if (size < cur.size || (size === cur.size && t.task_id < cur.p.home)) { cur.p.home = t.task_id; cur.size = size; }
+    }
+    this.peopleCache = [...by.values()].map((x) => x.p)
+      .sort((a, b) => b.tasks - a.tasks || a.first_name.localeCompare(b.first_name));
+    return this.peopleCache;
+  }
+
+  /**
    * 这道题在共用的底库上放了什么（tasks/<id>/dbs/*.jsonl，SQL 补丁）：按 应用.表 分组，INSERT 还原成行，
    * UPDATE / DELETE 只记哪行改了哪些列。supervisor 是"你是谁"，api_docs 是接口文档，都不算场景数据。
    */
+  /** 题目在某张表上的全部补丁（数据页把它叠在底库上） */
+  seedFor(id: string, table: string): SeedPatch {
+    const t = this.seed(id, Number.MAX_SAFE_INTEGER).find((x) => x.table === table);
+    return { rows: t?.rows ?? [], edits: t?.edits ?? [] };
+  }
+
   seed(id: string, limit = 40): SeedTable[] {
     const dir = join(this.dataDir, "tasks", id, "dbs");
     if (!existsSync(dir)) return [];

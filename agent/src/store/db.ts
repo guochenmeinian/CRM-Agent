@@ -1,10 +1,9 @@
 /**
- * 持久存储（Postgres）。一次评测是一个 session（以后的多轮对话也存在这里，kind = chat）。
+ * 持久存储（Postgres）。一道题的一次运行是一个 session（kind = eval），网页上的单次运行和批量评测都存在这里。
  *
- *   sessions    一个会话或一次评测。kind = chat | eval
- *                 头部列（领域、题目、模型、批次 tag、轮数、是否通过）用来列表和筛选；
- *                 summary：列表要显示的少量字段（对话的身份、评测的指标）；state：其余全部（环境配置、agent 上下文…）
- *   messages    会话里的每一条：user / assistant / event，按 seq 只追加
+ *   sessions    一次运行。头部列（domain 存数据集划分、题目、模型、批次 tag、是否通过）用来列表和筛选；
+ *                 summary：列表要显示的指标；state：其余全部（指令、system prompt）
+ *   messages    一次运行的两条：user 是指令，assistant 是答案、代码执行记录、transcript、测试结果和改动
  *   tool_calls  assistant 消息里的每次工具调用拆成一行，方便统计（哪个工具出错最多…）
  *   batches     一批评测的报告（配置 + 汇总 + 逐题结果），一个 tag 一份
  *

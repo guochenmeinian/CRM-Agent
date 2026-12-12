@@ -59,9 +59,9 @@ export interface Config {
   maxSteps: number;
   /** 单题墙钟上限（毫秒） */
   timeoutMs: number;
-  /** Postgres：会话、评测记录、评测批次、库登记。必须配 */
+  /** Postgres：运行记录和评测批次。必须配 */
   databaseUrl: string;
-  /** Redis 地址：会话锁、工具列表缓存；空 = 用内存实现（只能单实例） */
+  /** Redis 地址：目前只用于健康检查；空 = 用内存实现 */
   redisUrl: string;
   /** Langfuse（OTLP 追踪 + 判分）；三项都配了才开 */
   langfuse: { host: string; publicKey: string; secretKey: string } | null;

@@ -9,14 +9,16 @@ import { EnvPool } from "../src/sandbox/appworld/pool.js";
 import { AppWorldTasks } from "../src/sandbox/appworld/tasks.js";
 import { appworldData, FakeAgent, FakeAppWorld, makeConfig } from "./fakes.js";
 
+let lastRuns: RunStore;
 function app(script = [[["tool", "execute", { code: "apis.spotify.like_song(song_id=1)" }], ["tool", "execute", { code: "apis.supervisor.complete_task()" }]]]) {
   const data = appworldData();
   const config = makeConfig({ appworldData: data, main: { provider: "x", apiKey: "k", baseUrl: "http://fake-llm", model: "fake-model" } });
   const env = new FakeAppWorld();
   const agent = new FakeAgent(script as never);
   const db = new MemoryDb();
+  lastRuns = new RunStore(db);
   return buildApp({ config, bank: new AppWorldTasks(data), pool: new EnvPool(["http://env:1", "http://127.0.0.1:9"], env.fetch),
-    runs: new RunStore(db), runner: agent.runner, db, kv: new MemoryKV() });
+    runs: lastRuns, runner: agent.runner, db, kv: new MemoryKV() });
 }
 
 const events = (body: string) => body.split("\n\n").filter((c) => c.startsWith("data: ") && c !== "data: [DONE]")
@@ -73,4 +75,21 @@ test("网页开一批评测：后台跑完，报告带 TGC / SGC 和逐题结果
   assert.equal(b.sgc, 0);
   assert.deepEqual(Object.keys(b.by_difficulty), ["1", "2", "3"]);
   assert.deepEqual((await a.inject("/api/v1/batches")).json().data.splits, { train: 0, dev: 3, test_normal: 1, test_challenge: 0 });
+});
+
+test("删对话：一次删多段，只删网页上的对话，有一段不能删就都不删", async () => {
+  const a = app();
+  const save = (id: string, tag: string, extra = {}) => lastRuns.save({ run_id: id, task_id: "aaa1111_1", tag, instruction: "x", ...extra });
+  const [r1, r2, r2b, ev] = ["a".repeat(32), "b".repeat(32), "c".repeat(32), "d".repeat(32)];
+  await save(r1, "ui");
+  await save(r2, "ui", { thread: r2 });
+  await save(r2b, "ui", { thread: r2, parent: r2 });   // r2 的第二轮
+  await save(ev, "base_dev");
+  const del = (ids: string[]) => a.inject({ method: "POST", url: "/api/v1/threads/delete", payload: { ids } });
+  assert.equal((await del([r1, ev])).statusCode, 400);              // 混了一条评测记录：一段都不删
+  assert.ok(await lastRuns.get(r1));
+  assert.deepEqual((await del([r1, r2b])).json().data, { deleted: 3 });   // 给第二轮也能删掉整段
+  assert.deepEqual(await Promise.all([r1, r2, r2b].map((id) => lastRuns.get(id))), [null, null, null]);
+  assert.ok(await lastRuns.get(ev));
+  assert.equal((await a.inject({ method: "DELETE", url: `/api/v1/threads/${ev}` })).statusCode, 400);
 });

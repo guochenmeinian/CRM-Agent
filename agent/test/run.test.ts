@@ -1,7 +1,7 @@
 /** 一道题的完整流程：借服务 → 载入 → Agent 跑一轮（代码落到 episode）→ 判分 → 释放 → 保存。 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runTask } from "../src/harness/run.js";
+import { replayOf, runTask } from "../src/harness/run.js";
 import { EnvPool } from "../src/sandbox/appworld/pool.js";
 import { AppWorldTasks } from "../src/sandbox/appworld/tasks.js";
 import { RunStore } from "../src/store/runs.js";
@@ -29,9 +29,10 @@ test("runTask 端到端：提示词、交卷即结束、记录、费用、事件
   assert.equal(rec.answer, "");                                   // 交卷后不再调模型
   assert.deepEqual([rec.tool_calls, rec.tool_errors, rec.checks_passed, rec.checks_total], [3, 1, 2, 2]);
   assert.deepEqual([rec.split, rec.scenario, rec.difficulty], ["dev", "aaa1111", 2]);
-  assert.equal(agent.seen[0].prompt, "Task: instruction of aaa1111_2");
-  assert.deepEqual(agent.seen[0].tools, ["execute"]);
-  assert.ok(agent.seen[0].systemPrompt.includes("Joyce Weav") && agent.seen[0].systemPrompt.includes("spotify (3)"));
+  // 官方 ReAct 模板：最后一条是题目，前面是说明、示范题和注意事项；主管信息和应用说明填进模板
+  assert.ok(agent.seen[0].prompt.startsWith("Using these APIs, now generate code to solve the actual task:"));
+  assert.ok(agent.seen[0].prompt.includes("My name is: Joyce Weav") && agent.seen[0].prompt.endsWith("Task: instruction of aaa1111_2\n\n"));
+  assert.ok(agent.seen[0].preamble.startsWith("I am your supervisor") && agent.seen[0].preamble.includes('"name": "venmo"'));
   // 1 次模型调用：((1000-400)*1 + 400*0.1 + 50*2) / 1e6
   assert.equal(rec.cost, 740 / 1e6);
   assert.deepEqual(rec.tokens, { prompt: 1000, cache_read: 400, output: 50 });
@@ -73,7 +74,7 @@ test("自由提问：指令和原题不同就换成自己的、不判分，记�
   const events: Array<Record<string, unknown>> = [];
   const rec = await runTask({ config, pool, runner: agent.runner }, bank.get("aaa1111_1")!, MODEL,
     { emit: (e) => events.push(e), instruction: "  How many songs do I have?  ", changes: true });
-  assert.equal(agent.seen[0].prompt, "Task: How many songs do I have?");
+  assert.ok(agent.seen[0].prompt.endsWith("Task: How many songs do I have?\n\n"));
   assert.deepEqual([rec.free, rec.instruction, rec.checks_total, rec.passed, rec.completed], [true, "How many songs do I have?", 0, false, true]);
   assert.ok(!events.some((e) => e.type === "verify"));
   assert.deepEqual(rec.changes, []);                              // 没改数据
@@ -86,4 +87,40 @@ test("自由提问：指令和原题不同就换成自己的、不判分，记�
   const same = await runTask({ config, pool, runner: new FakeAgent([[["tool", "execute", { code: "apis.supervisor.complete_task()" }]]]).runner },
     bank.get("aaa1111_1")!, MODEL, { instruction: bank.get("aaa1111_1")!.instruction });
   assert.deepEqual([same.free, same.checks_total, same.changes], [false, 2, undefined]);   // 没要就不取
+});
+
+test("多轮：第二轮在新世界里先重放上一轮的代码，接着上一轮的上下文说，不判分", async () => {
+  const env = new FakeAppWorld();
+  const store = new RunStore(new MemoryDb());
+  const pool = new EnvPool(["http://env:1"], env.fetch);
+  const agent = new FakeAgent([
+    [["tool", "execute", { code: "apis.spotify.like_song(song_id=1)" }], ["tool", "execute", { code: "apis.supervisor.complete_task()" }]],
+    [["tool", "execute", { code: "print(len(liked))" }], ["tool", "execute", { code: "apis.supervisor.complete_task(answer=1)" }],
+      ["tool", "execute", { code: "never runs" }]],
+  ]);
+  const deps = { config, pool, runner: agent.runner, store };
+  const first = await runTask(deps, bank.get("aaa1111_1")!, MODEL, { changes: true });
+  assert.deepEqual([first.thread, first.parent, first.replay, first.context.length], [first.run_id, null, [], 3]);
+
+  const events: Array<Record<string, unknown>> = [];
+  const parent = (await store.get(first.run_id))!;
+  const second = await runTask(deps, bank.get("aaa1111_1")!, MODEL,
+    { parent, instruction: "How many songs did you like?", changes: true, emit: (e) => events.push(e) });
+  // 上下文接着第一轮；第一轮的两段代码先在新世界里重放（不算这一轮的调用），所以改动是累计的一条
+  assert.equal(agent.seen[1].history.length, 3);
+  assert.deepEqual([agent.seen[1].prompt, agent.seen[1].preamble], ["Task: How many songs did you like?\n\n", ""]);
+  assert.deepEqual(second.replay, ["apis.spotify.like_song(song_id=1)", "apis.supervisor.complete_task()"]);
+  assert.deepEqual(second.calls.map((c: { args: { code: string } }) => c.args.code), ["print(len(liked))", "apis.supervisor.complete_task(answer=1)"]);
+  assert.deepEqual(second.changes.map((c: { counts: { added: number } }) => c.counts.added), [1]);
+  assert.deepEqual([second.free, second.checks_total, second.completed, second.thread, second.parent],
+    [true, 0, true, first.run_id, first.run_id]);
+  assert.ok(!events.some((e) => e.type === "verify"));
+  assert.ok(events.some((e) => e.type === "status" && e.stage === "replay"));
+  assert.ok(!events.some((e) => e.type === "tool_start" && String((e.args as { code?: string })?.code).includes("like_song")));
+  // 一段对话按先后取回
+  assert.deepEqual((await store.thread(first.run_id)).map((r) => r.run_id), [first.run_id, second.run_id]);
+  assert.equal(replayOf(second).length, 4);
+  // 删整段对话：两轮都没了
+  assert.equal(await store.deleteThread(first.run_id), 2);
+  assert.deepEqual([await store.get(first.run_id), await store.get(second.run_id)], [null, null]);
 });

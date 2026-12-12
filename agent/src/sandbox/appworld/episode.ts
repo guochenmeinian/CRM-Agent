@@ -1,32 +1,18 @@
 /**
  * 一道 AppWorld 题：借一个环境服务 → 载入题目 → 执行 agent 写的代码 → 判分 → 释放。
  *
- * 这是沙盒层和 agent 之间唯一的接口：harness 只拿到工具定义和 callTool，不知道背后是哪个服务。
+ * 这是沙盒层和 agent 之间唯一的接口：harness 只拿到 callTool，不知道背后是哪个服务。
  * agent 在代码里调用 apis.supervisor.complete_task(...) 交卷；每次执行后查一下是否已交卷，交了就结束这一轮。
  */
 import type { AppWorldTask } from "./tasks.js";
 import { AppWorldClient, FAILED, type Evaluation, type TableChange, type TaskBrief } from "./client.js";
 import type { EnvPool } from "./pool.js";
-import type { CallActor, Check, Emit, ToolCall, ToolResult, ToolSpec } from "../types.js";
+import type { Check, Emit, ToolCall, ToolResult } from "../types.js";
 
-/** 单次执行结果存进记录的上限。只截记录，模型看到的长度由 context.ts 控制。 */
+/** 单次执行结果存进记录的上限。只截记录，模型看到的是完整输出。 */
 export const MAX_RESULT_CHARS = 12000;
 
 export const EXECUTE = "execute";
-
-export const EXECUTE_SPEC: ToolSpec = {
-  name: EXECUTE,
-  description: "Run Python code in a persistent IPython shell. Variables persist between calls. "
-    + "The `apis` object calls the apps (for example apis.spotify.login(...)). Only printed output is returned.",
-  parameters: {
-    type: "object",
-    properties: { code: { type: "string", description: "Python code to run." } },
-    required: ["code"],
-  },
-  parallel: false,
-};
-
-const by = (a?: CallActor) => (a ? { agent: a.agent, delegation: a.id } : {});
 
 export function toChecks(ev: Evaluation): Check[] {
   return [
@@ -42,6 +28,8 @@ export class AppWorldEpisode {
   checks: Check[] = [];
   evaluation: Evaluation | null = null;
   completed = false;
+  /** 这一轮里交了卷（多轮对话时，之前几轮交过卷不算） */
+  handedIn = false;
   /** 交卷时 complete_task(answer=...) 交的答案；不是问答题就是空 */
   answer = "";
   emit: Emit | null = null;
@@ -64,40 +52,44 @@ export class AppWorldEpisode {
     this.client = await this.pool.acquire();
     this.notify({ type: "status", stage: "initialize", env: this.client.url });
     this.brief = await this.client.initialize(this.task.task_id, `oa-${this.id}`, opts);
-    this.notify({ type: "status", stage: "ready", tools: [EXECUTE] });
+    this.notify({ type: "status", stage: "ready" });
     return this.brief;
   }
 
-  toolSpecs(): ToolSpec[] { return [EXECUTE_SPEC]; }
+  /**
+   * 多轮对话：开新一轮前，把之前几轮执行过的代码按顺序在这个新世界里静默重放一遍。
+   * 时间冻结、随机种子固定，重放出来的数据和 IPython 里的变量和上一轮结束时一样。不记录，不推给前端。
+   */
+  async replay(codes: string[]): Promise<void> {
+    if (!codes.length) return;
+    this.notify({ type: "status", stage: "replay", count: codes.length });
+    for (const code of codes) await this.client!.execute(this.task.task_id, code);
+    this.completed = await this.client!.completed(this.task.task_id);
+    this.handedIn = false;
+  }
 
-  /** 执行错误不抛，交给模型看到（ok = false）；连不上服务才抛 */
-  async callTool(name: string, args: Record<string, unknown>, turn = 0, actor?: CallActor): Promise<ToolResult> {
+  /** 执行错误不抛，交给模型看到（ok = false）；连不上服务才抛。输出原样交回（官方不截断、不改写，空代码也照样执行） */
+  async callTool(name: string, args: Record<string, unknown>, turn = 0): Promise<ToolResult> {
     const seq = ++this.seq;
-    const who = by(actor);
-    this.notify({ type: "tool_start", seq, tool: name, args, turn, ...who });
+    this.notify({ type: "tool_start", seq, tool: name, args, turn });
     const t0 = Date.now();
     let result: ToolResult;
     if (name !== EXECUTE) result = { ok: false, text: `unknown tool: ${name}` };
-    else if (typeof args.code !== "string" || !args.code.trim()) result = { ok: false, text: "code is empty" };
     else {
-      const out = await this.client!.execute(this.task.task_id, args.code);
+      const code = typeof args.code === "string" ? args.code : "";
+      const before = this.completed;
+      const out = await this.client!.execute(this.task.task_id, code);
+      const ok = !out.startsWith(FAILED);
       this.completed = await this.client!.completed(this.task.task_id);
-      result = { ok: !out.startsWith(FAILED), text: out.trim() || "(no output)", ...(this.completed ? { terminate: true } : {}) };
+      // 这一轮交卷了就结束这一轮。之前几轮已经交过卷时，"已交卷"一直是真的，要看这段代码是不是又调了 complete_task
+      if ((!before && this.completed) || (before && ok && /complete_task\s*\(/.test(code))) this.handedIn = true;
+      result = { ok, text: out, ...(this.handedIn ? { terminate: true } : {}) };
     }
     const ms = Date.now() - t0;
-    this.calls.push({ seq, turn, tool: name, args, ok: result.ok, ms, result: result.text.slice(0, MAX_RESULT_CHARS), ...who });
+    this.calls.push({ seq, turn, tool: name, args, ok: result.ok, ms, result: result.text.slice(0, MAX_RESULT_CHARS) });
     this.notify({ type: "tool_end", seq, tool: name, ok: result.ok, ms, turn, preview: result.text.slice(0, 300),
-      ...(this.completed ? { completed: true } : {}), ...who });
+      ...(this.handedIn ? { completed: true } : {}) });
     return result;
-  }
-
-  /** 被 harness 拦下、没发到沙盒的调用：照样记一条失败的调用 */
-  reject(name: string, args: Record<string, unknown>, turn: number, reason: string, actor?: CallActor): void {
-    const seq = ++this.seq;
-    const who = by(actor);
-    this.notify({ type: "tool_start", seq, tool: name, args, turn, ...who });
-    this.calls.push({ seq, turn, tool: name, args, ok: false, ms: 0, result: reason.slice(0, MAX_RESULT_CHARS), rejected: true, ...who });
-    this.notify({ type: "tool_end", seq, tool: name, ok: false, ms: 0, turn, preview: reason.slice(0, 300), ...who });
   }
 
   async evaluate(): Promise<Check[]> {
@@ -105,13 +97,13 @@ export class AppWorldEpisode {
     this.evaluation = await this.client!.evaluate(this.task.task_id);
     this.checks = toChecks(this.evaluation);
     this.notify({ type: "verify", checks: this.checks, passed: this.passed });
-    if (this.completed) this.answer = await this.readAnswer();
+    if (this.handedIn) this.answer = await this.readAnswer();
     return this.checks;
   }
 
   /** 这一轮把世界改成了什么样（只读）。镜像没有这个接口时返回空，不影响别的 */
   async readChanges(): Promise<TableChange[]> {
-    return this.client!.changes(this.task.task_id).catch(() => []);
+    return this.client!.changes(this.task.task_id, 200).catch(() => []);   // 每张表最多带回 200 行，数据页够看
   }
 
   /** 读交卷时交的答案（只读 supervisor 的任务记录，不改库）。判分的题在判完分之后才读，不影响分数 */

@@ -14,7 +14,6 @@ agent/.env
 
 # Data / runtime：AppWorld 数据要求公开再分发时加密，不进 git，make appworld-data 下载
 data/external/
-data/gym/
 *.log
 
 # OS / IDE
@@ -26,4 +25,3 @@ data/gym/
 *.tsbuildinfo
 
 # 评测逐题导出，太大且含题目数据
-data/audit/

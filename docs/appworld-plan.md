@@ -107,10 +107,10 @@ harness 和沙盒之间只通过工具列表和 `callTool` 交互，沙盒这一
 
 | 文件 | 内容 |
 |---|---|
-| `agents/coder.ts` | 组装提示词：457 个 API 按应用每行一个的目录，主管信息和当前时间放最后（前缀缓存跨题命中） |
-| `prompts/coder.md` | 怎么写代码（先查文档再调用、翻页要拿全、打印要精简、小步走）、怎么交卷 |
-| 工具 | 只有 `execute(code)`。查文档在代码里调 `apis.api_docs.show_api_doc`，交卷在代码里调 `apis.supervisor.complete_task`，交卷后这一轮立即结束 |
-| `harness/context.ts` | 输出超预算截断；较早步骤的输出每 8 步一块折叠成占位 |
+| `agents/react.ts` | 官方 ReAct Code Agent：渲染官方模板、按 USER / ASSISTANT 切消息、取第一个代码块、输出包成 `Output:` 消息 |
+| `prompts/appworld/` | 官方 `react_code_agent/instructions.txt` 原文和应用说明 |
+| 执行 | 模型回复里的 `python` 代码块；查文档在代码里调 `apis.api_docs`，交卷在代码里调 `apis.supervisor.complete_task`，交卷后这一轮立即结束 |
+| 上下文 | 和官方一样不截断、不折叠 |
 
 ### 3.3 执行前检查和复核
 

@@ -1,11 +1,10 @@
-/** 沙盒层：题库、环境服务池、客户端、一道题的 episode；代码 agent 的提示词。 */
+/** 沙盒层：题库、环境服务池、客户端、一道题的 episode。 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AppWorldTasks, sampleTasks, scenarioOf } from "../src/sandbox/appworld/tasks.js";
 import { EnvPool, expand } from "../src/sandbox/appworld/pool.js";
 import { AppWorldClient, AppWorldError } from "../src/sandbox/appworld/client.js";
 import { AppWorldEpisode, EXECUTE } from "../src/sandbox/appworld/episode.js";
-import { apiCatalog, coderPrompt } from "../src/agents/coder.js";
 import { appworldData, FakeAppWorld } from "./fakes.js";
 
 test("题库：按划分列题，带难度和应用；测试集没有标准解法", () => {
@@ -67,15 +66,14 @@ test("episode：载入 → 执行（出错 ok = false）→ 交卷就要求结�
   ep.emit = (e) => events.push(String(e.type));
   const brief = await ep.setup();
   assert.equal(brief.supervisor.first_name, "Joyce");
-  assert.deepEqual(ep.toolSpecs().map((t) => t.name), [EXECUTE]);
 
   const bad = await ep.callTool(EXECUTE, { code: "raise ValueError()" }, 1);
   assert.ok(!bad.ok && bad.text.startsWith("Execution failed.") && !bad.terminate);
-  assert.equal((await ep.callTool(EXECUTE, { code: " " }, 1)).ok, false);
+  assert.deepEqual(await ep.callTool(EXECUTE, { code: " " }, 1), { ok: true, text: "Execution successful." });   // 空代码也照样执行（官方如此）
   assert.equal((await ep.callTool("nope", {}, 1)).text, "unknown tool: nope");
   const liked = await ep.callTool(EXECUTE, { code: "apis.spotify.like_song(song_id=1)" }, 2);
   assert.deepEqual([liked.ok, liked.text, liked.terminate], [true, "liked", undefined]);
-  assert.equal((await ep.callTool(EXECUTE, { code: "x = 1" }, 3)).text, "(no output)");
+  assert.equal((await ep.callTool(EXECUTE, { code: "x = 1" }, 3)).text, "Execution successful.");   // 输出原样交回
   const done = await ep.callTool(EXECUTE, { code: "apis.supervisor.complete_task()" }, 4);
   assert.equal(done.terminate, true);
   assert.ok(ep.completed);
@@ -84,7 +82,7 @@ test("episode：载入 → 执行（出错 ok = false）→ 交卷就要求结�
   assert.deepEqual(checks.map((c) => [c.name, c.passed]), [["liked exactly one song", true], ["task completed", true]]);
   assert.ok(ep.passed);
   assert.equal(ep.calls.length, 6);
-  assert.deepEqual(ep.calls.map((c) => c.ok), [false, false, false, true, true, true]);
+  assert.deepEqual(ep.calls.map((c) => c.ok), [false, true, false, true, true, true]);
   await ep.teardown();
   await ep.teardown();                                      // 重复调不出错
   assert.deepEqual(env.closed, ["aaa1111_1"]);
@@ -100,17 +98,6 @@ test("setup 的参数原样传给 /initialize（标准解法用 raise_on_failure
   assert.equal(env.inits[0].raise_on_failure, false);
   assert.equal(env.inits[0].experiment_name, "oa-r2");
   await ep.teardown();
-});
-
-test("代码 agent 的提示词：API 目录每个应用一行（不含 api_docs），主管和时间在最后", () => {
-  const dir = appworldData();
-  assert.equal(apiCatalog(dir), "spotify (3): login, like_song, show_liked_songs\nsupervisor (2): show_profile, complete_task");
-  const p = coderPrompt(dir, { task_id: "aaa1111_1", instruction: "x", datetime: "2023-05-18T12:00:00",
-    supervisor: { first_name: "Joyce", last_name: "Weav", email: "joyce@example.com", phone_number: "3155673041" } });
-  assert.ok(p.includes("spotify (3): login"));
-  assert.ok(!p.includes("{{"));
-  assert.ok(p.indexOf("Joyce Weav") > p.indexOf("# Finishing"));
-  assert.ok(p.trimEnd().includes("Right now it is 2023-05-18T12:00:00."));
 });
 
 test("场景数据：INSERT 还原成行，UPDATE/DELETE 记哪行改了什么；不含 supervisor、api_docs、_fts、record_hash", () => {

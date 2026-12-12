@@ -1,5 +1,5 @@
 /**
- * 自检：能不能连上配置的模型，一轮工具调用能不能跑通。用法：npm run doctor [模型 id]
+ * 自检：能不能连上配置的模型，模型会不会按 ReAct 的格式写 ```python 代码块。用法：npm run doctor [模型 id]
  */
 import { loadConfig, loadDotenv } from "./config.js";
 import { piRunner } from "./harness/loop.js";
@@ -13,23 +13,15 @@ async function main(): Promise<void> {
     console.log("[FAIL] 没有可用模型：在 .env 里填 LLM_* 或 DEEPSEEK_API_KEY");
     process.exit(1);
   }
-  const run = piRunner(new ModelRegistry());
-  const base = { model, history: [], maxSteps: 4, timeoutMs: 60_000, callTool: async () => ({ ok: true, text: "" }) };
-  let ok = true;
-
-  const chat = await run({ ...base, systemPrompt: "Reply with exactly: OK", prompt: "ping", tools: [] });
-  console.log(chat.error ? `[FAIL] chat (${model.id}): ${chat.error}` : `[PASS] chat (${model.id}): ${chat.answer.slice(0, 40)}`);
-  ok &&= !chat.error;
-
-  let called = false;
-  const tool = await run({
-    ...base, systemPrompt: "Use the tool to answer.", prompt: "What time is it in UTC?",
-    tools: [{ name: "get_time", description: "Return the current UTC time.", parameters: { type: "object", properties: {} } }],
-    callTool: async () => { called = true; return { ok: true, text: new Date().toISOString() }; },
+  let code = "";
+  const r = await piRunner(new ModelRegistry())({
+    model, maxSteps: 1, timeoutMs: 60_000,
+    messages: [{ role: "user", content: "Write Python code that prints the current UTC time, in a ```python code block.\n\n" }],
+    callTool: async (_n, args) => { code = String(args.code ?? ""); return { ok: true, text: new Date().toISOString(), terminate: true }; },
   });
-  console.log(`[${called ? "PASS" : "FAIL"}] tool calling${tool.error ? `: ${tool.error}` : ""}`
-    + (tool.usage.length ? `  usage=${JSON.stringify(tool.usage)}` : ""));
-  ok &&= called;
+  const ok = !r.error && !!code;
+  console.log(`[${ok ? "PASS" : "FAIL"}] ${model.id}${r.error ? `: ${r.error}` : ""}`
+    + (code ? `  code=${JSON.stringify(code.slice(0, 80))}` : "") + (r.usage.length ? `  usage=${JSON.stringify(r.usage)}` : ""));
   process.exit(ok ? 0 : 1);
 }
 

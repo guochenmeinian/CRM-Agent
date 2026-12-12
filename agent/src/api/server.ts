@@ -14,6 +14,7 @@
  *   GET  /api/v1/runs?task_id=&tag=         运行记录摘要
  *   GET  /api/v1/runs/:run_id               一次运行的完整轨迹
  */
+import { AppWorldDb } from "../sandbox/appworld/db.js";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import { langfuseProject } from "../obs/trace.js";
@@ -87,6 +88,7 @@ function sse(reply: FastifyReply) {
 
 export function buildApp(deps: AppDeps): FastifyInstance {
   const { config, bank, pool, runs, db, kv } = deps;
+  const worldDb = new AppWorldDb(config.appworldData);
   const app = Fastify({ logger: false, bodyLimit: 32 * 1024 * 1024 });
   const API = "/api/v1";
 
@@ -146,6 +148,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         const lr = last.get(t.task_id);
         return {
           task_id: t.task_id, split: t.split, instruction: t.instruction, difficulty: t.difficulty ?? null, apps: t.apps ?? [],
+          person: t.supervisor.email,
           last_run: lr ? { run_id: lr.run_id, passed: lr.passed, checks_passed: lr.checks_passed, checks_total: lr.checks_total, model: lr.model } : null,
         };
       });
@@ -156,6 +159,23 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const t = taskOr404(req.params.id);
     const answer = bank.answer(t.task_id);
     return ok({ ...t, ...(answer !== undefined ? { expected_answer: answer } : {}), expected_first: bank.expectedFirst(t.task_id) });
+  });
+
+  // 底库：每个应用的表和行数；一张表的一页（叠上题目的场景数据）
+  app.get(`${API}/db`, async () => ok(worldDb.apps()));
+  app.get<{ Querystring: { table?: string; offset?: string; limit?: string; q?: string; task?: string; around?: string } }>(`${API}/db/table`, async (req) => {
+    const { table = "", offset = "0", limit = "50", q = "", task = "", around } = req.query;
+    const seed = task ? bank.seedFor(taskOr404(task).task_id, table) : undefined;
+    try { return ok(worldDb.page(table, Number(offset) || 0, Number(limit) || 50, q.trim(), seed, around ? Number(around) : undefined)); }
+    catch (e) { throw new HttpError(404, e instanceof Error ? e.message : String(e)); }
+  });
+
+  // 题库里的 106 个人；home 是自由提问用的世界
+  app.get(`${API}/people`, async () => ok(bank.people()));
+  app.get<{ Params: { email: string } }>(`${API}/people/:email`, async (req) => {
+    const p = bank.profile(req.params.email);
+    if (!p) throw new HttpError(404, "person not found");
+    return ok({ ...p, ids: worldDb.userIds(p.email, p.phone_number) });
   });
 
   app.get<{ Params: { id: string } }>(`${API}/tasks/:id/seed`, async (req) => ok(bank.seed(taskOr404(req.params.id).task_id)));
@@ -182,11 +202,25 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return ok({ tag });
   });
 
-  app.post<{ Body: { task_id?: string; model?: string; tag?: string; instruction?: string } }>(`${API}/runs/stream`, async (req, reply) => {
-    const t = taskOr404(req.body?.task_id ?? "");
-    const m = model(req.body?.model);
+  // parent：接着这次运行往下说（多轮），世界和题号跟着 parent
+  app.post<{ Body: { task_id?: string; model?: string; tag?: string; instruction?: string; parent?: string } }>(`${API}/runs/stream`, async (req, reply) => {
+    const b = req.body ?? {};
+    const parent = b.parent ? await runs.get(b.parent) : null;
+    if (b.parent && !parent) throw new HttpError(404, "run not found");
+    if (parent && !b.instruction?.trim()) throw new HttpError(400, "跟进要写指令");
+    const t = taskOr404(parent?.task_id ?? b.task_id ?? "");
+    const m = model(b.model);
     const out = sse(reply);
-    void runTask({ config, pool, runner: deps.runner, store: runs }, t, m, { emit: out.send, tag: req.body?.tag ?? "ui", instruction: req.body?.instruction, changes: true }).finally(out.end);
+    void runTask({ config, pool, runner: deps.runner, store: runs }, t, m,
+      { emit: out.send, tag: b.tag ?? "ui", instruction: b.instruction, changes: true, ...(parent ? { parent } : {}) }).finally(out.end);
+  });
+
+  app.get<{ Params: { id: string } }>(`${API}/threads/:id`, async (req) => {
+    // 给的是哪一轮都行，取它所在的整段对话
+    const r = await runs.get(req.params.id);
+    const turns = r ? await runs.thread(r.thread || r.run_id) : [];
+    if (!turns.length) throw new HttpError(404, "thread not found");
+    return ok(turns.map(({ context: _c, replay: _r, ...r }) => r));
   });
 
   app.get<{ Querystring: { task_id?: string; tag?: string; limit?: string } }>(`${API}/runs`, async (req) => {
@@ -194,10 +228,33 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return ok(await runs.list(req.query.task_id ?? "", req.query.tag ?? "", limit));
   });
 
+  // 删对话（给哪一轮都行）。只删网页上的对话，批量评测的记录属于批次，不在这里删
+  const dropThread = async (id: string) => {
+    const r = await runs.get(id);
+    if (!r) throw new HttpError(404, "run not found");
+    if (r.tag !== "ui") throw new HttpError(400, "评测记录不能在这里删");
+    return runs.deleteThread(r.thread || r.run_id);
+  };
+  app.delete<{ Params: { id: string } }>(`${API}/threads/:id`, async (req) => ok({ deleted: await dropThread(req.params.id) }));
+  // 一次删多段：先全部检查一遍，有一段不能删就一段都不删
+  app.post<{ Body: { ids?: string[] } }>(`${API}/threads/delete`, async (req) => {
+    const ids = [...new Set((req.body?.ids ?? []).filter((x) => typeof x === "string"))];
+    if (!ids.length || ids.length > 500) throw new HttpError(400, "ids 要 1 到 500 个");
+    for (const id of ids) {
+      const r = await runs.get(id);
+      if (!r) throw new HttpError(404, `run not found: ${id}`);
+      if (r.tag !== "ui") throw new HttpError(400, "评测记录不能在这里删");
+    }
+    let deleted = 0;
+    for (const id of ids) deleted += await dropThread(id).catch(() => 0);
+    return ok({ deleted });
+  });
+
   app.get<{ Params: { id: string } }>(`${API}/runs/:id`, async (req) => {
     const r = await runs.get(req.params.id);
     if (!r) throw new HttpError(404, "run not found");
-    return ok(r);
+    const { context: _c, replay: _r, ...rest } = r;
+    return ok(rest);
   });
 
   return app;

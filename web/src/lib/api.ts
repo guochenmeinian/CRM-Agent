@@ -10,7 +10,10 @@ export type Supervisor = { first_name: string; last_name: string; email: string;
 export type LastRun = { run_id: string; passed: boolean; checks_passed: number; checks_total: number; model: string };
 export type TaskRow = {
   task_id: string; split: Split; instruction: string; difficulty: number | null; apps: string[]; last_run: LastRun | null;
+  person: string;   // 主角的邮箱
 };
+/** 题库里出现过的人；home 是自由提问用的世界（题号） */
+export type Person = Supervisor & { tasks: number; home: string };
 export type TaskDetail = {
   task_id: string; split: Split; instruction: string; supervisor: Supervisor; datetime: string;
   difficulty?: number; apps?: string[]; num_api_calls?: number;
@@ -20,8 +23,8 @@ export type TaskDetail = {
 
 /** 一条单元测试；detail 是没通过时的 traceback */
 export type Check = { name: string; passed: boolean; detail?: string };
-/** 一次代码执行；rejected = 没执行（参数不对） */
-export type Call = { seq: number; turn: number; tool: string; args: { code?: string } & Record<string, unknown>; ok: boolean; ms: number; result: string; rejected?: boolean };
+/** 一次代码执行 */
+export type Call = { seq: number; turn: number; tool: string; args: { code?: string } & Record<string, unknown>; ok: boolean; ms: number; result: string };
 export type Usage = { prompt: number; cache_read: number; output: number };
 export type TranscriptItem = { role: string; text?: string; toolCalls?: { name: string; args: unknown }[]; toolName?: string; isError?: boolean };
 
@@ -31,6 +34,7 @@ export type RunSummary = {
   tool_calls: number; tool_errors: number; steps: number; ms: number;
   tokens: Usage | null; cost: number | null; error: string; tag: string; created_at: string;
   free?: boolean | null; instruction?: string | null;   // free：自己写的指令，没有测试
+  thread?: string | null; parent?: string | null;       // 多轮：thread 是第一轮的 run_id
 };
 export type Row = Record<string, unknown>;
 /** 这道题在共用底库上放的场景数据，一张表一项 */
@@ -45,7 +49,7 @@ export type TableChange = {
 };
 export type RunRecord = RunSummary & {
   instruction: string; answer: string; checks: Check[]; calls: Call[];
-  usage?: Usage[]; transcript?: TranscriptItem[]; system_prompt?: string;
+  usage?: Usage[]; transcript?: TranscriptItem[]; prompt?: string; system_prompt?: string;
   changes?: TableChange[];
 };
 export type EnvStatus = { url: string; ok: boolean };
@@ -89,10 +93,33 @@ export async function listModels(): Promise<{ models: ModelOption[]; default: st
 export const listTasks = (split = "") => get<{ splits: Split[]; tasks: TaskRow[] }>(`/tasks${split ? `?split=${split}` : ""}`);
 export const getTask = (id: string) => get<TaskDetail>(`/tasks/${encodeURIComponent(id)}`);
 export const getSeed = (id: string) => get<SeedTable[]>(`/tasks/${encodeURIComponent(id)}/seed`);
+/** 底库里每个应用的表和行数 */
+export type DbApp = { app: string; tables: { table: string; rows: number }[] };
+/** 一行在题目世界里的来历：题目放进来的、改过的、删掉的 */
+export type SeedMark = { op: "added" | "updated" | "removed"; fields?: string[] };
+export type DbPage = { table: string; columns: string[]; total: number; offset: number; rows: Row[]; marks: Record<string, SeedMark> };
+export const getDb = () => get<DbApp[]>("/db");
+export const getDbTable = (q: { table: string; task?: string; offset?: number; limit?: number; q?: string; around?: number }) =>
+  get<DbPage>(`/db/table?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`);
 export const listRuns = (taskId: string) => get<RunSummary[]>(`/runs?task_id=${encodeURIComponent(taskId)}&limit=20`);
 /** 在对话里跑过的（不含批量评测） */
 export const listRecent = () => get<RunSummary[]>("/runs?tag=ui&limit=100");
 export const getRun = (id: string) => get<RunRecord>(`/runs/${encodeURIComponent(id)}`);
+/** 这次运行所在的整段对话，按先后 */
+export const getThread = (id: string) => get<RunRecord[]>(`/threads/${encodeURIComponent(id)}`);
+export const listPeople = () => get<Person[]>("/people");
+/** 一个人的完整资料；卡号只有后四位，不含密码；ids 是他在各应用里的用户 id */
+export type Profile = Person & {
+  sex: string; birthday: string;
+  addresses: { name: string; line: string }[];
+  cards: { name: string; last4: string; expiry: string }[];
+  accounts: string[];
+  ids: { app: string; id: number }[];
+};
+export const getPerson = (email: string) => get<Profile>(`/people/${encodeURIComponent(email)}`);
+/** 删一段对话（给哪一轮的 id 都行） */
+export const deleteThread = (id: string) => send<{ deleted: number }>("DELETE", `/threads/${encodeURIComponent(id)}`);
+export const deleteThreads = (ids: string[]) => send<{ deleted: number }>("POST", "/threads/delete", { ids });
 export const envStatus = () => get<EnvStatus[]>("/env/status");
 /** Langfuse 会话页前缀；没开追踪是 null */
 export const getObs = () => get<{ sessions: string | null }>("/obs");
@@ -122,10 +149,9 @@ async function streamPost<E>(path: string, body: unknown, onEvent: (e: E) => voi
   }
 }
 
-/** 跑一道题 */
-/** 跑一道题；instruction 和原题不同就是在这道题的世界里自由提问，不判分 */
-export const streamRun = (taskId: string, model: string, onEvent: (e: RunEvent) => void, signal?: AbortSignal, instruction?: string) =>
-  streamPost<RunEvent>("/runs/stream", { task_id: taskId, model: model || undefined, instruction }, onEvent, signal);
+/** 跑一轮：instruction 和原题不同就是在这道题的世界里自由提问，不判分；parent 是接着哪次运行往下说 */
+export const streamRun = (q: { taskId: string; instruction?: string; parent?: string }, model: string, onEvent: (e: RunEvent) => void, signal?: AbortSignal) =>
+  streamPost<RunEvent>("/runs/stream", { task_id: q.taskId, model: model || undefined, instruction: q.instruction, parent: q.parent }, onEvent, signal);
 
 /* ---------------------------------------------------------------- 评测批次 */
 

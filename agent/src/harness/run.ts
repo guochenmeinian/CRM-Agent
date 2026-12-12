@@ -9,10 +9,10 @@ import { AppWorldEpisode } from "../sandbox/appworld/episode.js";
 import type { TableChange } from "../sandbox/appworld/client.js";
 import type { EnvPool } from "../sandbox/appworld/pool.js";
 import { scenarioOf, type AppWorldTask } from "../sandbox/appworld/tasks.js";
-import type { Emit } from "../sandbox/types.js";
+import type { Emit, ToolCall } from "../sandbox/types.js";
 import type { RunRecord, RunStore } from "../store/runs.js";
 import type { StepEvent, TurnResult, TurnRunner } from "./loop.js";
-import { coderPrompt, taskPrompt } from "../agents/coder.js";
+import { followUpMessage, promptMessages } from "../agents/react.js";
 import { attrs, currentTraceId, fail, inSpan, scoreChecks, traceAttrs } from "../obs/trace.js";
 
 export interface RunOpts {
@@ -22,7 +22,15 @@ export interface RunOpts {
   instruction?: string;
   /** 顺便取这一轮改了哪些数据（对话页要看，批量评测不取） */
   changes?: boolean;
+  /** 多轮对话：接着这次运行往下说（同一个世界、同一份上下文）。跟进的每一轮都不判分 */
+  parent?: RunRecord;
 }
+
+/** 接着 parent 说之前要在新世界里重放的代码：parent 之前几轮的，加上 parent 自己这一轮的 */
+export const replayOf = (parent: RunRecord): string[] => [
+  ...((parent.replay as string[] | undefined) ?? []),
+  ...((parent.calls as ToolCall[] | undefined) ?? []).filter((c) => typeof c.args?.code === "string").map((c) => c.args.code as string),
+];
 
 /** 指令和原题不同 = 自由提问 */
 export const freeInstruction = (task: AppWorldTask, instruction?: string) =>
@@ -66,21 +74,24 @@ export function runTask(deps: RunDeps, task: AppWorldTask, model: ModelOption, o
 async function runTaskInner(deps: RunDeps, task: AppWorldTask, model: ModelOption, opts: RunOpts): Promise<RunRecord> {
   const ep = new AppWorldEpisode(task, deps.pool, randomUUID().replaceAll("-", ""));
   ep.emit = opts.emit ?? null;
-  const free = freeInstruction(task, opts.instruction);
+  const parent = opts.parent;
+  const free = parent ? (opts.instruction?.trim() ?? "") : freeInstruction(task, opts.instruction);
+  const replay = parent ? replayOf(parent) : [];
   let turn: TurnResult = { answer: "", error: "", steps: 0, usage: [], transcript: [], messages: [] };
   let error = "";
   let changes: TableChange[] | null = null;
   try {
     const brief = await ep.setup();
+    await ep.replay(replay);
     turn = await deps.runner({
-      model, systemPrompt: coderPrompt(deps.config.appworldData, brief), prompt: taskPrompt(free ? { ...brief, instruction: free } : brief), tools: ep.toolSpecs(),
-      callTool: (name, args, t, a) => ep.callTool(name, args, t, a),
-      onRejected: (name, args, t, reason, a) => ep.reject(name, args, t, reason, a),
+      model, messages: parent ? [followUpMessage(free)] : promptMessages(brief, free || brief.instruction),
+      callTool: (name, args, t) => ep.callTool(name, args, t),
       maxSteps: deps.config.maxSteps, timeoutMs: deps.config.timeoutMs, onEvent: relay(ep),
+      ...(parent ? { history: (parent.context as unknown[] | undefined) ?? [] } : {}),
     });
     error = turn.error;
     // 没交卷也照样判分：有的题只要求改对数据，不交卷的话大多数测试会失败，但记录里能看到做到哪一步。自由提问没有测试，只取交的答案
-    if (free) { if (ep.completed) ep.answer = await ep.readAnswer(); }
+    if (free) { if (ep.handedIn) ep.answer = await ep.readAnswer(); }
     else await ep.evaluate();
     if (opts.changes) changes = await ep.readChanges();
   } catch (e) {
@@ -93,18 +104,21 @@ async function runTaskInner(deps: RunDeps, task: AppWorldTask, model: ModelOptio
   const rec: RunRecord = {
     run_id: ep.id, task_id: task.task_id, scenario: scenarioOf(task.task_id), split: task.split,
     difficulty: task.difficulty ?? null, instruction: free || task.instruction, free: !!free,
-    passed: ep.passed, completed: ep.completed,
+    passed: ep.passed, completed: ep.handedIn,
+    // 多轮：thread 是第一轮的 run_id。对话页的运行带上完整上下文和要重放的代码，下一轮接着用
+    thread: parent ? (parent.thread || parent.run_id) : ep.id, parent: parent?.run_id ?? null,
+    ...(opts.changes ? { context: turn.messages, replay } : {}),
     checks_passed: ep.checks.filter((c) => c.passed).length, checks_total: ep.checks.length,
     checks: ep.checks, answer: ep.answer || turn.answer, error, ...(changes ? { changes } : {}),
     steps: turn.steps, tool_calls: ep.calls.length, tool_errors: ep.calls.filter((c) => !c.ok).length, calls: ep.calls,
     tokens: sumTokens(turn.usage), usage: turn.usage, transcript: turn.transcript, ms: ep.elapsedMs,
-    ...(turn.system_prompt ? { system_prompt: turn.system_prompt } : {}),
+    ...(turn.prompt ? { prompt: turn.prompt } : {}),
     model: model.id, cost: cost(model, turn.usage), tag: opts.tag ?? "",
     created_at: new Date().toISOString().slice(0, 19),
   };
   // 存不进去不让整批评测停下，但要喊出来
   await deps.store?.save(rec).catch((e) => console.error(`[run] ${ep.id} 记录保存失败:`, e));
-  const { transcript: _t, calls: _c, usage: _u, system_prompt: _s, ...brief } = rec;
+  const { transcript: _t, calls: _c, usage: _u, prompt: _s, context: _x, replay: _r, ...brief } = rec;
   ep.notify({ type: "result", record: brief });
   return rec;
 }
