@@ -1,13 +1,12 @@
 /**
- * 持久存储（Postgres）。会话和评测是同一种东西：在一个环境里跑若干轮 agent。
+ * 持久存储（Postgres）。一次评测是一个 session（以后的多轮对话也存在这里，kind = chat）。
  *
  *   sessions    一个会话或一次评测。kind = chat | eval
  *                 头部列（领域、题目、模型、批次 tag、轮数、是否通过）用来列表和筛选；
  *                 summary：列表要显示的少量字段（对话的身份、评测的指标）；state：其余全部（环境配置、agent 上下文…）
  *   messages    会话里的每一条：user / assistant / event，按 seq 只追加
- *   tool_calls  assistant 消息里的每次工具调用拆成一行，方便统计（哪个工具出错最多、team 比 oa 多调几次…）
+ *   tool_calls  assistant 消息里的每次工具调用拆成一行，方便统计（哪个工具出错最多…）
  *   batches     一批评测的报告（配置 + 汇总 + 逐题结果），一个 tag 一份
- *   envs        环境登记：会话 / 评测 → 它在各 gym 服务里的库 id。会话的不过期，评测的带过期时间（进程崩了由回收器删库）
  *
  * 一次保存在一个事务里：头部和 state 覆盖写，新消息追加。服务中途崩了，要么整次保存生效，要么都不生效。
  * 测试用 MemoryDb（同一个接口，数据过一遍 JSON，和存进 jsonb 再读出来一样）。
@@ -38,14 +37,6 @@ export interface Session {
   messages: Message[];
 }
 
-export interface EnvRow {
-  id: string;
-  kind: "chat" | "run";
-  task_id: string;
-  databases: Record<string, string>;   // 服务名 → database_id
-  created_at: string;
-}
-
 export interface SessionQuery { kind: Kind; taskId?: string; tag?: string; limit?: number }
 
 export interface Db {
@@ -58,11 +49,6 @@ export interface Db {
   saveBatch(tag: string, report: Record<string, unknown>): Promise<void>;
   listBatches(): Promise<Array<Record<string, any>>>;
 
-  putEnv(rec: EnvRow, expiresAt: number | null): Promise<void>;
-  getEnv(id: string): Promise<EnvRow | null>;
-  removeEnv(id: string): Promise<void>;
-  /** 过期时间早于 now 的登记 */
-  expiredEnvs(now: number): Promise<EnvRow[]>;
 
   close(): Promise<void>;
 }
@@ -134,15 +120,6 @@ create table if not exists batches (
   created_at timestamptz not null default now()
 );
 
-create table if not exists envs (
-  id text primary key,
-  kind text not null,
-  task_id text not null,
-  databases jsonb not null,
-  expires_at timestamptz,
-  created_at timestamptz not null default now()
-);
-alter table envs drop column if exists mode;
 `;
 
 const HEAD_COLS = "id, kind, domain, task_id, model, tag, title, turns, passed, created_at, updated_at";
@@ -151,9 +128,6 @@ function headOf(r: Record<string, any>): SessionHead {
   return { id: r.id, kind: r.kind, domain: r.domain, task_id: r.task_id, model: r.model, tag: r.tag,
     title: r.title, turns: r.turns, passed: r.passed, created_at: stamp(r.created_at), updated_at: stamp(r.updated_at) };
 }
-
-const envOf = (r: Record<string, any>): EnvRow =>
-  ({ id: r.id, kind: r.kind, task_id: r.task_id, databases: r.databases, created_at: stamp(r.created_at) });
 
 export class PgDb implements Db {
   private readonly pool: pg.Pool;
@@ -229,25 +203,6 @@ export class PgDb implements Db {
     return rows.map((r) => r.report);
   }
 
-  async putEnv(rec: EnvRow, expiresAt: number | null) {
-    await this.pool.query(`insert into envs (id, kind, task_id, databases, expires_at, created_at) values ($1,$2,$3,$4,$5,$6)
-      on conflict (id) do update set databases = excluded.databases, expires_at = excluded.expires_at, task_id = excluded.task_id`,
-      [rec.id, rec.kind, rec.task_id, JSON.stringify(rec.databases), expiresAt ? new Date(expiresAt) : null,
-        rec.created_at || stamp()]);
-  }
-
-  async getEnv(id: string) {
-    const { rows } = await this.pool.query("select * from envs where id = $1", [id]);
-    return rows.length ? envOf(rows[0]) : null;
-  }
-
-  async removeEnv(id: string) { await this.pool.query("delete from envs where id = $1", [id]); }
-
-  async expiredEnvs(now: number) {
-    const { rows } = await this.pool.query("select * from envs where expires_at is not null and expires_at < $1", [new Date(now)]);
-    return rows.map(envOf);
-  }
-
   async close() { await this.pool.end(); }
 }
 
@@ -255,7 +210,6 @@ export class PgDb implements Db {
 export class MemoryDb implements Db {
   private readonly sessions = new Map<string, Session>();
   private readonly batches = new Map<string, { report: Record<string, unknown>; at: number }>();
-  private readonly envs = new Map<string, { rec: EnvRow; expiresAt: number | null }>();
   /** 拆出来的工具调用（和 Postgres 的 tool_calls 表一样），测试可以查 */
   readonly toolCalls: Array<{ session_id: string; message_seq: number; n: number; tool: string; ok: boolean; agent: string | null }> = [];
   private n = 0;
@@ -288,13 +242,6 @@ export class MemoryDb implements Db {
 
   async saveBatch(tag: string, report: Record<string, unknown>) { this.batches.set(tag, { report: clone(report), at: ++this.n }); }
   async listBatches() { return [...this.batches.values()].sort((a, b) => b.at - a.at).map((b) => clone(b.report)); }
-
-  async putEnv(rec: EnvRow, expiresAt: number | null) { this.envs.set(rec.id, { rec: clone(rec), expiresAt }); }
-  async getEnv(id: string) { const e = this.envs.get(id); return e ? clone(e.rec) : null; }
-  async removeEnv(id: string) { this.envs.delete(id); }
-  async expiredEnvs(now: number) {
-    return [...this.envs.values()].filter((e) => e.expiresAt !== null && e.expiresAt < now).map((e) => clone(e.rec));
-  }
 
   async close() { /* 无 */ }
 }

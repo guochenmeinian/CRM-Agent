@@ -6,7 +6,7 @@ import styles from "./ModelPicker.module.css";
 
 /* 模型切换：选择存在本地，随每次运行发给后端；后端不认识的模型会回到默认。 */
 
-const KEY = "oa-gym.model";
+const KEY = "oa-pi.model";
 
 export function useModelChoice() {
   const [models, setModels] = useState<ModelOption[]>([]);

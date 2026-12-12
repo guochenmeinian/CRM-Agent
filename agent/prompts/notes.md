@@ -1,12 +1,10 @@
 ---
-description: 每个 agent 都有的说明：工具结果怎么被压缩、旧结果怎么折叠
+description: 接在 system prompt 后面的说明：代码输出怎么被截断、旧输出怎么折叠
 ---
-# Tool results
+# Output
 
-Tool results are compacted before you see them. Empty fields are left out.
+Long output is cut before you see it, and the cut is marked with the total length. Print only what you need: select fields, count items, or print a slice, instead of dumping whole lists.
 
-A long list may show only summary fields for each item. Its "_note" field says so. A list that is still too long is cut, and its "_truncated" field says how many items there are in total. Report the true total. If you need more, fetch items by id or narrow the query.
+Output from earlier steps may later be replaced by a short placeholder. The variables you assigned are still in the shell, so print them again if you need the details.
 
-Results from earlier turns of the conversation may be replaced by a short placeholder. Call the tool again if you need those details.
-
-Base every statement on tool results you actually received. If something cannot be done with the available tools, say so plainly.
+Base every action and answer on output you actually received.

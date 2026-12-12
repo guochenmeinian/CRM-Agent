@@ -1,7 +1,7 @@
 {
   "name": "oa-gym-agent",
   "version": "0.1.0",
-  "description": "oa-gym agent 服务：沙盒层（EnterpriseOps-Gym 环境）+ harness（pi Agent）+ 存储 + HTTP API",
+  "description": "oa-pi agent 服务：沙盒层（AppWorld 环境服务）+ 代码 agent（pi）+ 存储 + HTTP API",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
@@ -14,9 +14,7 @@
     "test": "node --import tsx --test test/*.test.ts",
     "doctor": "tsx src/doctor.ts",
     "eval": "tsx src/cli/eval.ts",
-    "preflight": "tsx src/cli/preflight.ts",
-    "custom": "tsx src/cli/custom.ts",
-    "gym:import": "tsx src/cli/import.ts"
+    "groundtruth": "tsx src/cli/groundtruth.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.84.2",

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cleanJsonSchema, isReadOnlyTool, modelStream, thinkingOff } from "../src/harness/tools.js";
 import { piRunner, type CallTool } from "../src/harness/loop.js";
-import { pyJsonDumps } from "../src/sandbox/gym.js";
 import { fakeRegistry, MODEL } from "./fakes.js";
 
 test("读写分类：按动词，带系统前缀的去掉前缀再看，没见过的动词当写", () => {
@@ -28,13 +27,6 @@ test("cleanJsonSchema：可空类型取第一个非 null 并移出 required，an
   assert.deepEqual(cleanJsonSchema({ oneOf: [{ type: "string" }] }), { type: "object", properties: {}, required: [] });
   assert.deepEqual(cleanJsonSchema(null), { type: "object", properties: {}, required: [] });
   assert.deepEqual(cleanJsonSchema({}), { type: "object", properties: {} });
-});
-
-test("pyJsonDumps 与 Python json.dumps 默认输出一致", () => {
-  assert.equal(pyJsonDumps({ content: [{ type: "text", text: "café ✓" }], isError: false }),
-    '{"content": [{"type": "text", "text": "caf\\u00e9 \\u2713"}], "isError": false}');
-  assert.equal(pyJsonDumps(null), "null");
-  assert.equal(pyJsonDumps("😀"), '"\\ud83d\\ude00"');
 });
 
 const TOOLS = ["get_user", "list_groups", "update_user"].map((name) => ({ name, description: name,
@@ -67,7 +59,7 @@ test("全是读工具的一批并发执行；有写工具的一批按顺序串�
   assert.ok(toolTexts.includes('update_user {"id":1}'), JSON.stringify(toolTexts));
 });
 
-test("参数校验：缺必填参数时不调 gym，把错误回给模型", async () => {
+test("参数校验：缺必填参数时不进沙盒，把错误回给模型", async () => {
   const log: string[] = [];
   const rejected: Array<[string, unknown, number, string]> = [];
   const reg = fakeRegistry([[{ name: "update_user", arguments: {} }, { name: "no_such_tool", arguments: { x: 1 } }], "done"]);
@@ -86,10 +78,8 @@ test("采样参数、清洗后的 schema、步数上限（每步都有工具，�
   const calls: string[] = [];
   const loop = Array.from({ length: 10 }, () => [{ name: "get_user", arguments: { id: 1 } }]);
   const r = await piRunner(fakeRegistry(loop, seen))({ model: MODEL, systemPrompt: "s", prompt: "p", tools: TOOLS,
-    today: "2025-12-01",
     callTool: async (n) => { calls.push(n); return { ok: true, text: "ok" }; }, maxSteps: 3, timeoutMs: 5000 });
   assert.equal(r.error, "");
-  assert.match(seen[0].systemPrompt ?? "", /# Today\n\nToday is 2025-12-01/);
   assert.equal(seen.length, 3);
   assert.equal(calls.length, 3);
   assert.equal(r.steps, 3);
@@ -116,4 +106,13 @@ test("模型调用失败：出内容前报错最多试 3 次", async () => {
   const bad = await modelStream(fakeRegistry(["fail", "fail", "fail", "ok"], seen2).streamFn, new Map(), () => 0)(m, { tools: [] }, {}).result();
   assert.equal(seen2.length, 3);
   assert.equal(bad.stopReason, "error");
+});
+
+test("工具结果带 terminate（代码里交了卷）：执行完就结束，不再调模型", async () => {
+  const seen: any[] = [];
+  const r = await piRunner(fakeRegistry([[{ name: "get_user", arguments: { id: 1 } }], "should not be asked"], seen))({
+    model: MODEL, systemPrompt: "s", prompt: "p", tools: TOOLS,
+    callTool: async () => ({ ok: true, text: "done", terminate: true }), maxSteps: 50, timeoutMs: 5000 });
+  assert.equal(seen.length, 1);
+  assert.equal(r.steps, 1);
 });

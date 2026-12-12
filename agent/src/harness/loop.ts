@@ -1,16 +1,15 @@
 /**
  * Agent 一“轮”：用户说一句话，模型调若干次工具直到给出回答。基于 pi（@earendil-works/pi-agent-core）的 Agent。
  *
- * 输入：system prompt（题目自带的领域规则）、这句话、工具（来自沙盒层的 Episode）、上一轮结束时的完整上下文。
- * 评测时一道题一轮；对话时一个会话多轮，messages 存在会话里，下一轮作为 history 原样传回。
+ * 输入：system prompt、这句话、工具（来自沙盒层的 episode）、上一轮结束时的完整上下文（多轮时）。
+ * 评测时一道题一轮，代码 agent 在这一轮里写几十段代码、执行几十次。
  *
  * 最多 maxSteps 次模型调用，每次都给全部工具；第 maxSteps 次调用如果还要调工具，执行完就停。
  * 采样、重试、schema 见 tools.ts；工具结果压紧、旧结果折叠、追加的说明见 context.ts。
- * 同一步里全是只读工具时并行执行；工具参数先按 schema 校验。
+ * 工具参数先按 schema 校验。
  *
- * 调度和每个业务 agent（agents/team.ts）都用这里的 piRunner 跑，只是传进来的东西不同：
- *   actor    这一轮是谁在跑（调度 / 某个业务 agent 的第几次分派）：事件、工具调用记录、trace 都带上它
- *   confirm  写操作执行前问一下用户（pi 的 beforeToolCall 钩子）；不给就不问（评测）
+ *   actor    这一轮是谁在跑：事件、工具调用记录、trace 都带上它（以后加复核等子 agent 时区分）
+ *   confirm  工具执行前问一下用户（pi 的 beforeToolCall 钩子）；不给就不问（评测）
  */
 import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
 import { context, trace, type Context, type Span } from "@opentelemetry/api";
@@ -18,15 +17,14 @@ import { attrs, child, fail, json } from "../obs/trace.js";
 import { compactHistory, notesPrompt, toolView } from "./context.js";
 import { cleanJsonSchema, isReadOnlyTool, modelStream } from "./tools.js";
 import type { ModelOption, ModelRegistry, Usage } from "../models.js";
-import type { ToolSpec } from "../sandbox/episode.js";
-import type { Delegation, TeamContext } from "../agents/protocol.js";
+import type { ToolSpec } from "../sandbox/types.js";
 
-/** 谁在跑这一轮：调度（agent = "orchestrator"）或业务 agent（agent = "hr"，id = 第几次分派 "d2"） */
+/** 谁在跑这一轮：agent 名和这次运行的 id */
 export interface Actor { agent: string; id: string }
 
 /** 执行一次工具调用；turn 是第几次模型调用（1 起） */
 export type CallTool = (name: string, args: Record<string, unknown>, turn: number, actor?: Actor)
-  => Promise<{ ok: boolean; text: string; model?: string }>;
+  => Promise<{ ok: boolean; text: string; terminate?: boolean }>;
 
 /** 写操作确认：approved = false 时工具不执行，reason 作为工具结果交给模型 */
 export interface ConfirmDecision { approved: boolean; reason?: string }
@@ -53,12 +51,6 @@ export interface TurnRequest {
   actor?: Actor;
   /** 写操作执行前的确认；不给就直接执行 */
   confirm?: Confirm;
-  /** 公司上下文（登录的员工、各系统的规则），调度和业务 agent 的提示词用 */
-  team?: TeamContext;
-  /** 告诉模型的“今天”（YYYY-MM-DD）：环境里的时间戳是真实时钟，不能拿来推日期 */
-  today?: string;
-  /** task = 做一道题；chat = 自由提问（多加几条对话用的说明） */
-  mode?: "task" | "chat";
   model: ModelOption;
   systemPrompt: string;
   prompt: string;
@@ -93,8 +85,6 @@ export interface TurnResult {
   transcript: TranscriptItem[];
   /** 本轮结束时的完整上下文；出错时原样是 history（库可能已被改过，不在同一个库上重跑） */
   messages: unknown[];
-  /** 这一轮的每次分派（给谁、交代了什么、交回了什么） */
-  delegations?: Delegation[];
   /** 这个 agent 实际收到的系统提示词（完整记录里看） */
   system_prompt?: string;
 }
@@ -208,18 +198,17 @@ function buildTools(specs: ToolSpec[], callTool: CallTool, step: () => number, e
     name: spec.name,
     label: spec.name,
     description: spec.description,
-    // pi 按 tool.parameters 校验参数（不合格直接把错误回给模型，不调 gym），并做类型转换（"1" → 1）。
-    // 校验用 gym 的原始 schema（服务端真正接受的）；发给模型的是清洗后的版本，见 tools.ts。
+    // pi 按 tool.parameters 校验参数（不合格直接把错误回给模型，不进沙盒），并做类型转换（"1" → 1）。
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     parameters: spec.parameters as any,
     // 一批调用里只要有一个 sequential，pi 就整批按顺序执行；全是 parallel 才并发。
-    // 工具可以自己声明（delegate：不同业务 agent 可以并行）；否则按名字判断读写
+    // 工具可以自己声明；否则按名字判断读写
     executionMode: (spec.parallel ?? isReadOnlyTool(spec.name)) ? "parallel" as const : "sequential" as const,
     execute: async (id, params) => {
       executed.add(id);
       const r = await tracedCall(parent, step(), spec.name, (params ?? {}) as Record<string, unknown>, callTool, actor);
-      // terminate：这个工具调完就结束本轮（业务 agent 的 report），不再调一次模型；被退回（ok = false）就不结束，让模型改了再交
-      return { content: [{ type: "text" as const, text: toolView(r) }], details: {}, ...(spec.terminate && r.ok ? { terminate: true } : {}) };
+      // terminate：调完就结束本轮，不再调一次模型。工具自己声明（被退回 ok = false 时不结束），或这次结果要求结束（代码里已交卷）
+      return { content: [{ type: "text" as const, text: toolView(r) }], details: {}, ...(r.terminate || (spec.terminate && r.ok) ? { terminate: true } : {}) };
     },
   }));
 }
@@ -228,9 +217,6 @@ function buildTools(specs: ToolSpec[], callTool: CallTool, step: () => number, e
 export function needsConfirm(spec: ToolSpec | undefined): boolean {
   return !!spec && !spec.internal && !isReadOnlyTool(spec.name);
 }
-
-export const todayNote = (d: string) =>
-  `# Today\n\nToday is ${d}. Resolve relative dates ("this year", "next week", "from September 1") against it.`;
 
 /** 真实实现：pi Agent 跑一轮。 */
 export function piRunner(registry: ModelRegistry): TurnRunner {
@@ -241,7 +227,7 @@ export function piRunner(registry: ModelRegistry): TurnRunner {
     const executed = new Set<string>();   // 真正进了 execute 的 toolCallId
     // 发给模型的 schema：官方清洗过的版本（深拷贝，cleanJsonSchema 会原地改）
     const schemas = new Map(req.tools.map((t) => [t.name, cleanJsonSchema(structuredClone(t.parameters))]));
-    const systemPrompt = [req.systemPrompt, notesPrompt(req.mode ?? "task"), req.today ? todayNote(req.today) : ""]
+    const systemPrompt = [req.systemPrompt, notesPrompt()]
       .map((x) => x.trim()).filter(Boolean).join("\n\n\n");
     const actor = req.actor;
     const stamp = actor ? { agent: actor.agent, delegation: actor.id } : {};   // 事件上标明是谁

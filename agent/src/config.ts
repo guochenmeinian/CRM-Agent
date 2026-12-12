@@ -42,8 +42,12 @@ export interface Config {
   port: number;
   host: string;
   corsOrigins: string[];
-  /** 题目、种子库、运行记录、会话的根目录；容器里是 /data（compose 挂载 ./data） */
+  /** 数据根目录；容器里是 /data（compose 挂载 ./data） */
   dataDir: string;
+  /** AppWorld 的 data 目录（题目、基础库、API 文档）：默认 <dataDir>/external/appworld/data */
+  appworldData: string;
+  /** AppWorld 环境服务的地址（逗号分隔）。compose 里写服务名，启动时展开成每个副本 */
+  appworldUrls: string[];
   /** 主模型：LLM_*（任意 OpenAI 兼容端点）优先，否则 DEEPSEEK_* */
   main: { provider: string; apiKey: string; baseUrl: string; model: string } | null;
   /** 中转站：一个 key 下多家模型（CHAT_MODELS 列出） */
@@ -91,6 +95,8 @@ export function loadConfig(): Config {
     host: str("HOST", "0.0.0.0"),
     corsOrigins: str("CORS_ORIGINS", "http://localhost:3000").split(",").map((s) => s.trim()).filter(Boolean),
     dataDir: str("OA_DATA_DIR") || resolve(REPO_ROOT, "data"),
+    appworldData: str("APPWORLD_DATA") || resolve(str("OA_DATA_DIR") || resolve(REPO_ROOT, "data"), "external", "appworld", "data"),
+    appworldUrls: str("APPWORLD_URLS", "http://localhost:9101").split(",").map((s) => s.trim()).filter(Boolean),
     main,
     relay: relayKey
       ? { apiKey: relayKey, baseUrl: str("RELAY_BASE_URL", "https://yunwu.ai/v1"),

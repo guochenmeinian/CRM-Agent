@@ -6,6 +6,20 @@
       "runtimeExecutable": "docker",
       "runtimeArgs": ["compose", "-f", "docker-compose.yml", "-f", "docker-compose.dev.yml", "up", "--build"],
       "port": 3000
+    },
+    {
+      "name": "agent-local",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["PORT=8100", "DATABASE_URL=postgresql://oa:oa@localhost:5433/oa", "REDIS_URL=redis://localhost:6379/0",
+        "APPWORLD_URLS=http://localhost:9101,http://localhost:9102,http://localhost:9103,http://localhost:9104",
+        "npm", "--prefix", "agent", "run", "dev"],
+      "port": 8100
+    },
+    {
+      "name": "web-local",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["BACKEND_URL=http://localhost:8000", "npm", "--prefix", "web", "run", "dev", "--", "-p", "3001"],
+      "port": 3001
     }
   ]
 }

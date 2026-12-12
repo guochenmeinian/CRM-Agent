@@ -1,4 +1,4 @@
-# oa-gym agent 服务（Node + TypeScript）：沙盒层 + harness（pi）+ 存储 + HTTP API
+# oa-pi agent 服务（Node + TypeScript）：沙盒层（AppWorld 客户端）+ harness（pi）+ 存储 + HTTP API
 FROM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -17,9 +17,8 @@ ENV NODE_ENV=production \
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
-# 提示词和领域 skill 是运行时读的 .md 文件（src/prompts.ts、src/agents/skills.ts），不编译进 dist
+# 提示词是运行时读的 .md 文件（src/prompts.ts），不编译进 dist
 COPY prompts ./prompts
-COPY skills ./skills
 USER node
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=5 \

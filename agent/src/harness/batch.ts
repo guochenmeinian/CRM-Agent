@@ -1,57 +1,53 @@
 /**
- * 一批评测：从全公司题池选题 → 逐题跑（runTask）→ 汇总 → 存成一份批次报告（batches 表，一个 tag 一份）。
+ * 一批评测：从 AppWorld 题库选题 → 逐题跑（runTask）→ 汇总 → 存成一份批次报告（batches 表，一个 tag 一份）。
  * 命令行（cli/eval.ts）和网页上的“新评测”（POST /api/v1/batches）共用。
  *
  * 跑的过程中每做完一道题就把报告存一次（status = running，带 total），网页上的卡片据此显示进度；
  * 跑完 status = done。进程中途没了，报告停在 running，updated_at 不再动，读的时候超过 STALE_MS 就当作中断。
+ *
+ * 指标沿用 AppWorld 论文：
+ *   TGC（task goal completion）      通过的题 / 总题数；一道题要它的单元测试全过才算通过
+ *   SGC（scenario goal completion）  一个场景的 3 个变体全通过才算；比 TGC 更看稳定性
  */
 import type { Config } from "../config.js";
 import { label, type ModelOption } from "../models.js";
-import { hq } from "../sandbox/hq.js";
-import { sample, type Task, type TaskBank } from "../sandbox/tasks.js";
+import type { EnvPool } from "../sandbox/appworld/pool.js";
+import { sampleTasks, scenarioOf, type AppWorldTask, type AppWorldTasks, type Split } from "../sandbox/appworld/tasks.js";
 import { summary, type RunRecord, type RunStore } from "../store/runs.js";
-import type { Envs } from "../sandbox/envs.js";
 import type { Db } from "../store/db.js";
-import type { Fetch } from "../sandbox/gym.js";
 import type { TurnRunner } from "./loop.js";
 import { runTask } from "./run.js";
 
 export const STALE_MS = 30 * 60_000;
-export type Source = "official" | "custom" | "all";
-export const SOURCES: readonly Source[] = ["official", "custom", "all"];
 
 export interface BatchOpts {
   model: ModelOption;
-  source: Source;          // official = 原题；custom = 我们自己写的题；all = 都跑
-  sample: number;          // 按 task_id 哈希抽 N 道，同样的 N 每次是同一批
+  split: Split;
+  sample: number;          // 按场景哈希抽 N 道，同样的 N 每次是同一批，同一场景的变体一起抽
   limit: number;
   concurrency: number;
   tag?: string;
   resume?: boolean;        // 同一个 tag 下已经跑完（没出错）的题跳过
-  entry?: boolean;         // false = 不给入口，调度只能自己判断系统（量路由的损失）
 }
 
 export interface BatchDeps {
   config: Config;
-  bank: TaskBank;
+  bank: AppWorldTasks;
+  pool: EnvPool;
   runner: TurnRunner;
   store: RunStore;
-  envs?: Envs;
   db: Db;
-  http?: Fetch;
 }
 
 type Row = ReturnType<typeof summary>;
 
 export function batchTag(o: BatchOpts): string {
-  return o.tag || [label(o.model), o.source === "official" ? "" : o.source, o.sample ? `s${o.sample}` : "", o.entry === false ? "noentry" : ""].filter(Boolean).join("_");
+  return o.tag || [label(o.model), o.split, o.sample ? `s${o.sample}` : ""].filter(Boolean).join("_");
 }
 
-export function batchTasks(bank: TaskBank, o: BatchOpts): Task[] {
-  let tasks = hq(bank).pool
-    .filter((t) => o.source === "all" || (t.source ?? "official") === o.source)
-    .sort((x, y) => x.domain.localeCompare(y.domain) || x.task_id.localeCompare(y.task_id));
-  if (o.sample) tasks = sample(tasks, o.sample);
+export function batchTasks(bank: AppWorldTasks, o: BatchOpts): AppWorldTask[] {
+  let tasks = bank.list(o.split);
+  if (o.sample) tasks = sampleTasks(tasks, o.sample);
   if (o.limit) tasks = tasks.slice(0, o.limit);
   return tasks;
 }
@@ -63,17 +59,21 @@ export function aggregate(rows: Row[]) {
   const calls = sum((r) => r.tool_calls);
   const costs = rows.map((r) => r.cost).filter((c): c is number => typeof c === "number");
   const round = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
+  const scenarios = new Map<string, boolean>();
+  for (const r of rows) {
+    const s = r.scenario ?? scenarioOf(r.task_id);
+    scenarios.set(s, (scenarios.get(s) ?? true) && !!r.passed);
+  }
   return {
     n,
-    "pass@1": round(sum((r) => (r.passed ? 1 : 0)) / n, 4),
+    tgc: round(sum((r) => (r.passed ? 1 : 0)) / n, 4),
+    sgc: round([...scenarios.values()].filter(Boolean).length / scenarios.size, 4),
+    scenarios: scenarios.size,
     check_rate: round(sum((r) => r.checks_passed) / Math.max(1, sum((r) => r.checks_total)), 4),
-    avg_tool_calls: round(calls / n, 2),
-    tool_error_rate: round(sum((r) => r.tool_errors) / Math.max(1, calls), 4),
-    // 调度和业务 agent 的配合：平均分派几次、多少道题用上了并行、多少次分派没交回 / 交回失败
-    avg_delegations: round(sum((r) => r.delegation_count ?? 0) / n, 2),
-    parallel_rate: round(sum((r) => (r.parallel ? 1 : 0)) / n, 4),
-    unreported_rate: round(sum((r) => r.unreported ?? 0) / Math.max(1, sum((r) => r.delegation_count ?? 0)), 4),
-    failed_rate: round(sum((r) => r.failed ?? 0) / Math.max(1, sum((r) => r.delegation_count ?? 0)), 4),
+    // 交了卷的比例：没交卷 = 步数或时间用完、或者模型自己停了
+    completed_rate: round(sum((r) => (r.completed ? 1 : 0)) / n, 4),
+    avg_steps: round(sum((r) => r.steps) / n, 2),
+    exec_error_rate: round(sum((r) => r.tool_errors) / Math.max(1, calls), 4),
     run_errors: rows.filter((r) => r.error).length,
     avg_seconds: round(sum((r) => r.ms) / n / 1000, 1),
     tokens: Object.fromEntries(["prompt", "cache_read", "output"].map((k) => [k, sum((r) => r.tokens?.[k] ?? 0)])),
@@ -81,11 +81,11 @@ export function aggregate(rows: Row[]) {
   };
 }
 
-/** 质检标出的坏题在加载题库时就剔除了（tasks.ts 的 badTasks），这里不用再分 */
+/** 总体 + 按难度（1–3，只有 train / dev 有） */
 export function summarize(rows: Row[]) {
-  const byDomain = new Map<string, Row[]>();
-  for (const r of rows) byDomain.set(r.domain, [...(byDomain.get(r.domain) ?? []), r]);
-  return { overall: aggregate(rows), by_domain: Object.fromEntries([...byDomain].sort().map(([d, rs]) => [d, aggregate(rs)])) };
+  const byDifficulty = new Map<string, Row[]>();
+  for (const r of rows) if (r.difficulty != null) byDifficulty.set(String(r.difficulty), [...(byDifficulty.get(String(r.difficulty)) ?? []), r]);
+  return { overall: aggregate(rows), by_difficulty: Object.fromEntries([...byDifficulty].sort().map(([d, rs]) => [d, aggregate(rs)])) };
 }
 
 /** 简单的并发池 */
@@ -96,7 +96,7 @@ async function pool<T>(items: T[], size: number, work: (t: T) => Promise<void>):
   }));
 }
 
-/** 跑一批。onTask 每做完一道题调一次（命令行打印进度用）。返回汇总。 */
+/** 跑一批。onTask 每做完一道题调一次（命令行打印进度用）。返回汇总。并发默认等于环境服务的个数。 */
 export async function runBatch(deps: BatchDeps, o: BatchOpts, tasks = batchTasks(deps.bank, o),
   onTask?: (rec: RunRecord, done: number, todo: number) => void) {
   const tag = batchTag(o);
@@ -110,18 +110,18 @@ export async function runBatch(deps: BatchDeps, o: BatchOpts, tasks = batchTasks
   // 存一次报告：配置 + 进度 + 到目前为止的结果
   let saving = Promise.resolve();
   const save = (status: "running" | "done") => {
-    const rows = [...latest.values()].sort((x, y) => x.domain.localeCompare(y.domain) || x.task_id.localeCompare(y.task_id));
-    const report = { tag, model: o.model.id, sample: o.sample || null, source: o.source, entry: o.entry !== false, status, total: tasks.length, updated_at: new Date().toISOString(),
-      wall_seconds: Math.round((Date.now() - t0) / 100) / 10, created_at: createdAt, summary: summarize(rows), tasks: rows };
+    const rows = [...latest.values()].sort((x, y) => x.task_id.localeCompare(y.task_id));
+    const report = { tag, model: o.model.id, split: o.split, sample: o.sample || null, status, total: tasks.length,
+      updated_at: new Date().toISOString(), wall_seconds: Math.round((Date.now() - t0) / 100) / 10, created_at: createdAt,
+      summary: summarize(rows), tasks: rows };
     saving = saving.then(() => deps.db.saveBatch(tag, report)).catch((e) => console.error(`[batch] ${tag} 报告保存失败:`, e));
     return saving;
   };
 
   await save("running");
   let n = 0;
-  await pool(todo, o.concurrency || 1, async (t) => {
-    const rec = await runTask({ config: deps.config, bank: deps.bank, runner: deps.runner, store: deps.store, envs: deps.envs, http: deps.http },
-      t, o.model, { tag, entry: o.entry });
+  await pool(todo, o.concurrency || deps.pool.size || 1, async (t) => {
+    const rec = await runTask({ config: deps.config, pool: deps.pool, runner: deps.runner, store: deps.store }, t, o.model, { tag });
     latest.set(t.task_id, summary(rec));
     n++;
     onTask?.(rec, n, todo.length);

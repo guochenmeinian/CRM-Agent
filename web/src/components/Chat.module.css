@@ -104,6 +104,9 @@
 .inputBox { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--border-strong); border-radius: 14px; padding: 7px 8px 7px 16px; background: #fff; box-shadow: 0 2px 8px rgba(34, 35, 38, .04); transition: border-color .15s, box-shadow .15s; }
 .inputBox:focus-within { border-color: var(--ink); box-shadow: 0 6px 24px rgba(34, 35, 38, .08); }
 .field { position: relative; flex: 1; min-width: 0; display: flex; }
+.inputTall { flex-wrap: wrap; padding-left: 8px; }
+.inputTall .field { flex-basis: 100%; padding: 0 8px; }
+.inputTall .field + * { margin-left: auto; }
 .inputBox textarea { position: relative; flex: 1; border: 0; outline: 0; resize: none; font: inherit; font-size: 15px; line-height: 1.5; padding: 6px 0; max-height: 160px; background: transparent; }
 .sendBtn { width: 34px; height: 34px; border: 0; border-radius: 10px; background: var(--ink); color: #fff; display: grid; place-items: center; flex: none; transition: background .15s, transform .15s; }
 .sendBtn:hover:not(:disabled) { transform: translateY(-1px); }
@@ -291,12 +294,7 @@
 .header > * { flex-shrink: 0; }
 
 .logBtn { white-space: nowrap; flex: none; }
-@container (max-width: 500px) {
-  .sid { display: none; }
-}
-@container (max-width: 460px) {
-  .taskTag code { display: none; }
-}
+
 @container (max-width: 560px) {
   .logBtn > span, .whoBtn > span { display: none; }
 }

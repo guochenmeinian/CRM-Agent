@@ -1,12 +1,10 @@
 /**
- * 上下文管理：每个 agent（调度和业务 agent）都用。
+ * 上下文管理。
  *
- *   1. 工具结果压紧 + 预算    去掉 MCP 外壳和缩进、删空字段；仍超预算就按数组元素截断，并告诉模型共几条、怎么缩小范围。
- *   2. 缓存友好的上下文压缩  更早轮次（上一轮之前）的工具结果折叠成一行占位，模型需要时重新调用。
- *                            只在发给模型时变换，会话里存的 history 不动；规则只看消息本身，已折叠的部分不再变，
- *                            所以前缀缓存只在"新折叠的那一段"之后失效。
- *   3. 说明                  接在 system prompt 后面：说明上面两条，加上"先查再答、读内容不等于读元数据"等。
- *                            正文在 prompts/notes.md、notes-chat.md。
+ *   1. 输出预算              一次执行的输出超过预算就截断并标明总长；JSON 输出先压紧，再按数组元素截断。
+ *   2. 缓存友好的上下文压缩  较早步骤的输出按块折叠成一行占位；变量还在 shell 里，模型需要时再打印。
+ *                            只在发给模型时变换，存下来的记录不动；已折叠的部分不再变，前缀缓存只在边界移动时失效。
+ *   3. 说明                  接在 system prompt 后面，告诉模型上面两条。正文在 prompts/notes.md。
  */
 
 import { render } from "../prompts.js";
@@ -128,25 +126,29 @@ const textLen = (content: unknown) => (Array.isArray(content)
   ? content.reduce((a: number, c: { text?: string }) => a + (c.text?.length ?? 0), 0) : String(content ?? "").length);
 
 /**
- * 把"上一轮之前"的工具结果折叠成一行占位（本轮和上一轮的保留，用户常会接着上一轮问"讲讲第 12 个"）。
- * 例：第 20 轮时，第 14 轮 list_files 的 69,530 字符 → "[elided: list_files result from an earlier turn …]"。
- * 返回新数组，不改入参（会话里存的 history 保持完整）。
+ * 把较早步骤的执行输出折叠成一行占位，只留最近 KEEP 到 2×KEEP-1 步的完整输出。
+ * 一道题是一轮，但要几十步：第 30 步时前面 29 次 execute 的输出全留着，上下文会涨到几万 token。
+ *
+ * 按块折叠：每攒满 KEEP 步才把最早的 KEEP 步一起折掉，折叠边界不是每步都动，前缀缓存只在边界移动那一步失效。
+ *   KEEP = 8：第 1–15 步的输出都在；第 16 步时折掉第 1–8 步，留第 9–16 步；第 24 步时再折掉第 9–16 步。
+ * 300 字符以内的短输出不折（折了也省不了多少）。返回新数组，不改入参：存下来的记录保持完整。
  */
-export function compactHistory<T extends Msg>(messages: T[]): T[] {
-  const users = messages.flatMap((m, i) => (m.role === "user" ? [i] : []));
-  if (users.length < 3) return messages;
-  const keepFrom = users[users.length - 2];   // 上一轮的用户消息
+export const KEEP_STEPS = 8;
+
+export function compactHistory<T extends Msg>(messages: T[], keep = KEEP_STEPS): T[] {
+  const results = messages.flatMap((m, i) => (m.role === "toolResult" ? [i] : []));
+  const fold = Math.floor((results.length - keep) / keep) * keep;
+  if (fold <= 0) return messages;
+  const folded = new Set(results.slice(0, fold));
   return messages.map((m, i) => {
-    if (i >= keepFrom || m.role !== "toolResult") return m;
+    if (!folded.has(i)) return m;
     const n = textLen(m.content);
-    if (n <= 300) return m;   // 短结果留着，折叠也省不了多少
+    if (n <= 300) return m;
     return { ...m, content: [{ type: "text", text:
-      `[elided: ${m.toolName ?? "tool"} result from an earlier turn (${n} chars). Call the tool again if you need it.]` }] };
+      `[elided: output of an earlier step (${n} chars). Print the variables again if you need it.]` }] };
   });
 }
 
 // ------------------------------------------------------------------ 3. 提示词
-/** 接在 system prompt 后面（正文在 prompts/notes*.md）。mode：task = 做一道题，chat = 自由提问 */
-export function notesPrompt(mode: "task" | "chat"): string {
-  return mode === "chat" ? `${render("notes").trim()}\n\n\n${render("notes-chat").trim()}` : render("notes").trim();
-}
+/** 接在 system prompt 后面（正文在 prompts/notes.md） */
+export const notesPrompt = (): string => render("notes").trim();

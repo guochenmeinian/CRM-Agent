@@ -1,11 +1,12 @@
-.PHONY: help gym-data gym-pull dev up build ps down logs sh test typecheck preflight eval doctor
+.PHONY: help appworld-data appworld-local groundtruth dev up build ps down logs sh test typecheck eval doctor
 
 help:
-	@echo "oa-gym-pi · 常用命令"
+	@echo "oa-pi · 常用命令"
 	@echo ""
 	@echo "准备"
-	@echo "  make gym-data      下载 EnterpriseOps-Gym 题目 + 种子库，导入 data/gym（宿主机跑，需要 Node ≥ 22）"
-	@echo "  make gym-pull      构建 4 个 gym MCP 镜像（拉官方镜像，加一层 libfaketime；amd64）"
+	@echo "  make appworld-data   装 AppWorld（uv 建 venv）并下载数据到 data/external/appworld（不进 git）"
+	@echo "  make appworld-local  本机起 4 个环境服务（9101–9104），宿主机上跑评测用"
+	@echo "  make groundtruth     不调模型：用标准解法跑 train + dev，确认沙盒和判分链路（需要环境服务）"
 	@echo ""
 	@echo "开发 / 运行"
 	@echo "  make dev           全栈 + 源码挂载 + 热重载"
@@ -17,26 +18,32 @@ help:
 	@echo "  make down          停止并删除容器"
 	@echo ""
 	@echo "评测（在 agent 容器里跑，结果写进 Postgres，网页“评测”页可看）"
-	@echo "  make preflight D=hr        空库质检：不做任何操作就跑检查，标记坏题 → data/gym/task_flags.json"
-	@echo "  make eval N=20 M=          跑题 + SQL 判分（N 抽几道，0 = 全部；M 模型 id，C 并发）"
+	@echo "  make eval SPLIT=dev N=15 M=   跑题 + AppWorld 单元测试判分（N 抽几道，0 = 全部；M 模型 id）"
 
 COMPOSE ?= docker compose
 COMPOSE_DEV = $(COMPOSE) -f docker-compose.yml -f docker-compose.dev.yml
 S ?=
-D ?= hr
+SPLIT ?= dev
 N ?= 0
 M ?=
-C ?= 2
+AW = data/external/appworld
+LOCAL_ENVS ?= http://localhost:9101,http://localhost:9102,http://localhost:9103,http://localhost:9104
 
 # ---------- 准备 ----------
 agent/node_modules:
 	cd agent && npm ci
 
-gym-data: agent/node_modules
-	cd agent && npm run gym:import -- --download
+appworld-data:
+	mkdir -p $(AW)
+	cd $(AW) && uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python appworld==0.1.3.post1
+	printf 'export APPWORLD_ROOT=%s\nexport APPWORLD_CACHE=%s/.cache\n' "$(CURDIR)/$(AW)" "$(CURDIR)/$(AW)" > $(AW)/env.sh
+	cd $(AW) && . ./env.sh && .venv/bin/appworld install && .venv/bin/appworld download data --root .
 
-gym-pull:
-	$(COMPOSE) build --pull gym-csm gym-calendar gym-itsm gym-hr
+appworld-local:
+	cd $(AW) && . ./env.sh && for p in 9101 9102 9103 9104; do .venv/bin/appworld serve environment --port $$p --no-show-usage & done; wait
+
+groundtruth: agent/node_modules
+	cd agent && APPWORLD_URLS=$${APPWORLD_URLS:-$(LOCAL_ENVS)} npm run groundtruth -- --split train,dev
 
 # ---------- 开发 / 运行 ----------
 dev:
@@ -71,8 +78,5 @@ doctor:
 	$(COMPOSE_DEV) run --rm --no-deps agent npm run doctor -- $(M)
 
 # ---------- 评测 ----------
-preflight:
-	$(COMPOSE) exec agent node dist/cli/preflight.js --domain $(D) --concurrency $(C)
-
 eval:
-	$(COMPOSE) exec agent node dist/cli/eval.js --sample $(N) --concurrency $(C) $(if $(M),--model $(M),)
+	$(COMPOSE) exec agent node dist/cli/eval.js --split $(SPLIT) --sample $(N) $(if $(M),--model $(M),)

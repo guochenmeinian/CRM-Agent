@@ -1,10 +1,8 @@
 /**
  * 提示词：全部放在 agent/prompts/*.md，用 pi 的 loadPromptTemplates 加载（frontmatter 里的 description 是一句话说明）。
  *
- *   prompts/orchestrator.md       调度 agent
- *   prompts/worker.md             业务 agent 的通用部分
- *   prompts/agents/<系统>.md      每个业务 agent 的系统说明；description 给调度用来分派
- *   prompts/notes*.md             每个 agent 的 system prompt 后面都追加的说明
+ *   prompts/coder.md      代码 agent
+ *   prompts/notes.md      system prompt 后面追加的说明（输出截断、旧输出折叠）
  *
  * 模板里用 {{name}} 占位。render 时少给一个变量就报错，免得把 "{{policy}}" 原样发给模型。
  * 进程启动时加载一次（顶层 await），之后都是同步取用。
@@ -24,7 +22,6 @@ async function load(dir: string): Promise<Map<string, PromptTemplate>> {
 }
 
 const main = await load(PROMPT_DIR);
-const agents = await load(`${PROMPT_DIR}agents/`);
 
 function get(map: Map<string, PromptTemplate>, name: string): PromptTemplate {
   const t = map.get(name);
@@ -42,10 +39,4 @@ export function fill(content: string, vars: Record<string, string> = {}): string
 
 export const render = (name: string, vars?: Record<string, string>) => fill(get(main, name).content, vars);
 
-/** 业务 agent 的系统说明（正文）和一句话说明（frontmatter description） */
-export function agentDoc(key: string): { description: string; scope: string } | null {
-  const t = agents.get(key);
-  return t ? { description: t.description ?? "", scope: t.content } : null;
-}
-
-export const promptNames = () => ({ main: [...main.keys()].sort(), agents: [...agents.keys()].sort() });
+export const promptNames = () => [...main.keys()].sort();

@@ -6,7 +6,7 @@ services:
   agent:
     build:
       target: build
-    image: oa-gym-agent:dev
+    image: oa-pi-agent:dev
     restart: "no"
     command: ["npx", "tsx", "watch", "src/index.ts"]
     environment:
@@ -14,12 +14,12 @@ services:
     volumes: !override
       - ./agent/src:/app/src
       - ./agent/test:/app/test
-      - ./data:/data
+      - ./data:/data:ro
 
   web:
     build:
       target: deps
-    image: oa-gym-web:dev
+    image: oa-pi-web:dev
     restart: "no"
     command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0", "--port", "3000"]
     environment:

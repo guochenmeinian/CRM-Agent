@@ -1,12 +1,13 @@
-/** 可观测：真实 pi Agent + 假模型 + 假 gym 跑一道题，检查导出的 span 树和属性（Langfuse 靠这些字段渲染）。 */
+/** 可观测：真实 pi Agent + 假模型 + 假环境服务跑一道题，检查导出的 span 树和属性（Langfuse 靠这些字段渲染）。 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { InMemorySpanExporter, SimpleSpanProcessor, type ReadableSpan } from "@opentelemetry/sdk-trace-base";
 import { runTask } from "../src/harness/run.js";
 import { piRunner } from "../src/harness/loop.js";
 import { initTracing, postScore, shutdownTracing } from "../src/obs/trace.js";
-import { TaskBank } from "../src/sandbox/tasks.js";
-import { fakeRegistry, FakeGym, makeConfig, makeTask, MODEL } from "./fakes.js";
+import { EnvPool } from "../src/sandbox/appworld/pool.js";
+import { AppWorldTasks } from "../src/sandbox/appworld/tasks.js";
+import { appworldData, fakeRegistry, FakeAppWorld, makeConfig, MODEL } from "./fakes.js";
 
 const exporter = new InMemorySpanExporter();
 initTracing({ host: "http://langfuse.test", publicKey: "pk-test", secretKey: "sk-test" }, new SimpleSpanProcessor(exporter));
@@ -14,20 +15,20 @@ initTracing({ host: "http://langfuse.test", publicKey: "pk-test", secretKey: "sk
 const parentOf = (s: ReadableSpan) => s.parentSpanContext?.spanId;
 
 test("一道题 = 一条 trace：eval → agent → generation / tool", async () => {
-  const gym = new FakeGym();
+  const data = appworldData();
   const runner = piRunner(fakeRegistry([
-    [{ name: "create_ticket", arguments: {} }],                    // 缺必填参数：pi 拦下，记成 rejected 事件
-    [{ name: "create_ticket", arguments: { title: "VPN down" } }],
-    "Created ticket 1.",
+    [{ name: "execute", arguments: {} }],                          // 缺必填参数：pi 拦下，记成 rejected 事件
+    [{ name: "execute", arguments: { code: "apis.spotify.like_song(song_id=1)" } }],
+    "Liked it.",
   ]));
-  const rec = await runTask({ config: makeConfig(), bank: new TaskBank("/nonexistent"), runner, http: gym.fetch },
-    makeTask(), MODEL, { tag: "t1" });
-  assert.ok(rec.passed);
+  const rec = await runTask({ config: makeConfig({ appworldData: data }), pool: new EnvPool(["http://env:1"], new FakeAppWorld().fetch), runner },
+    new AppWorldTasks(data).get("aaa1111_1")!, MODEL, { tag: "t1" });
+  assert.equal(rec.checks_passed, 1);                           // 喜欢了一首歌，但没交卷
 
   const spans = exporter.getFinishedSpans();
   const by = (n: string) => spans.filter((s) => s.name === n);
   const [root] = by("eval"), [agent] = by("agent");
-  const gens = by("generation"), tools = by("tool create_ticket"), rejected = by("rejected create_ticket");
+  const gens = by("generation"), tools = by("tool execute"), rejected = by("rejected execute");
   assert.equal(gens.length, 3);
   assert.equal(tools.length, 1);
   assert.equal(rejected.length, 1);
@@ -38,9 +39,9 @@ test("一道题 = 一条 trace：eval → agent → generation / tool", async ()
 
   // trace 级：名字、标签、输入输出、判分
   assert.equal(root.attributes["langfuse.trace.name"], "eval");
-  assert.deepEqual(root.attributes["langfuse.trace.tags"], ["eval", "itsm", "fake-model", "t1"]);
-  assert.equal(root.attributes["langfuse.trace.output"], "Created ticket 1.");
-  assert.equal(root.attributes["oa.passed"], true);
+  assert.deepEqual(root.attributes["langfuse.trace.tags"], ["eval", "dev", "fake-model", "t1"]);
+  assert.equal(root.attributes["langfuse.trace.output"], "Liked it.");
+  assert.equal(root.attributes["oa.passed"], false);
 
   // generation：类型、模型、上下文、用量明细与费用（MODEL 单价 [1, 0.1, 2] / 百万 token）
   const g = gens[0].attributes;
@@ -56,7 +57,7 @@ test("一道题 = 一条 trace：eval → agent → generation / tool", async ()
 
   // 工具：参数、结果；被拦下的调用是 ERROR 级事件
   assert.equal(tools[0].attributes["langfuse.observation.type"], "tool");
-  assert.deepEqual(JSON.parse(String(tools[0].attributes["langfuse.observation.input"])), { title: "VPN down" });
+  assert.deepEqual(JSON.parse(String(tools[0].attributes["langfuse.observation.input"])), { code: "apis.spotify.like_song(song_id=1)" });
   assert.equal(tools[0].attributes["oa.step"], 2);
   assert.equal(rejected[0].attributes["langfuse.observation.level"], "ERROR");
   assert.equal(agent.attributes["oa.steps"], 3);

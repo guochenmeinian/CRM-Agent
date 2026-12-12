@@ -1,16 +1,12 @@
 /**
- * 工具和模型调用的底层细节，沿用官方 EnterpriseOps-Gym（benchmark/ 下的 Python 实现）的做法：
+ * 工具和模型调用的底层细节：
  *
- *   采样      temperature=0（llm_client.py）
- *   重试      每次模型调用失败最多试 3 次，指数退避加抖动（with_retry(stop_after_attempt=3, wait_exponential_jitter=True)）
- *   schema    发给模型的工具参数先过 _clean_json_schema
- *
- * 和官方不同的地方：
- *   max_tokens 16384（官方 4096）：推理模型的思考也算在输出里，4096 会把整次回答截掉，回复变成空的
- *   关掉思考（thinkingOff）：deepseek-v4.1-flash 默认深度思考，一步几千 token，又慢又贵
- *   工具结果按 context.ts 压紧；另外两处在 loop.ts：
- *   1. 同一步里的多个工具调用，全是只读工具时并行执行（官方一律串行）。只要有一个写工具，整批按模型给出的顺序串行。
- *   2. 工具参数先按 gym 的原始 schema 校验并做类型转换（官方不校验，原样交给 gym）。
+ *   采样        temperature=0
+ *   重试        每次模型调用失败最多试 3 次，指数退避加抖动
+ *   schema      发给模型的工具参数先清洗（cleanJsonSchema），校验仍用原 schema
+ *   max_tokens  16384：推理模型的思考也算在输出里，太小会把整次回答截掉，回复变成空的
+ *   关掉思考    thinkingOff：deepseek 等默认深度思考，一步几千 token，又慢又贵
+ *   读写分类    同一步里全是只读工具时并行执行；有一个写工具，整批按模型给出的顺序串行（loop.ts）
  */
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 
@@ -29,7 +25,7 @@ export const MAX_ATTEMPTS = 3;
 
 // ------------------------------------------------------------------ 读写分类
 /**
- * gym 的 MCP 工具没有 readOnlyHint 之类的标注，只能按名字的动词判断。
+ * 工具没有 readOnlyHint 之类的标注时，只能按名字的动词判断（execute 不在白名单里，按写工具串行）。
  * 白名单之外一律当写工具（串行），宁可慢也不冒并发写的风险。
  *   读：get_* list_* find_* count_* avg_* retrieve_* fetch_* query_* search_* check_* …，以及 *_count
  *   写：update_* create_* delete_* add_* remove_* send_* set_* register_* …，以及没见过的动词
@@ -47,7 +43,7 @@ export function isReadOnlyTool(name: string): boolean {
 type Schema = Record<string, any>;
 const emptyObject = (): Schema => ({ type: "object", properties: {}, required: [] });
 
-/** 官方 llm_client.py::_clean_json_schema 的逐行移植（含它的副作用：原地改 schema）。 */
+/** 把 schema 清洗成各家模型都接受的形状：可空类型取第一个非 null，anyOf / oneOf 取 object 分支（会原地改 schema）。 */
 export function cleanJsonSchema(input: unknown): Schema {
   if (!input || typeof input !== "object" || Array.isArray(input)) return emptyObject();
   let schema = input as Schema;
@@ -129,7 +125,7 @@ export const backoffMs = (attempt: number) => Math.min(60, 2 ** (attempt - 1)) *
  *   1. temperature、max_tokens 用上面的值，请求体里加上关思考的参数；
  *   2. 发给模型的工具 schema 换成清洗后的版本（pi 校验参数仍用原始 schema）；
  *   3. 失败重试：在任何内容（文本、工具调用）流出之前出错才重试；已经流出内容再断，就按失败处理，
- *      因为已经推给前端的增量收不回来。官方是非流式调用，等价于“整次调用失败就重试”。
+ *      因为已经推给前端的增量收不回来。非流式调用时，这等价于“整次调用失败就重试”。
  */
 export function modelStream(inner: StreamFn, schemas: Map<string, Schema>, wait = backoffMs): StreamFn {
   return (model, context, options) => {

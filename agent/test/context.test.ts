@@ -1,8 +1,8 @@
-/** 上下文（context.ts）：工具结果压紧 + 预算、更早轮次的工具结果折叠、说明提示词；在 pi Agent 里的效果。 */
+/** 上下文（context.ts）：工具结果压紧 + 预算、较早步骤的输出按块折叠、说明提示词；在 pi Agent 里的效果。 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { piRunner, type CallTool } from "../src/harness/loop.js";
-import { compactHistory, notesPrompt, prune, TOOL_BUDGET, toolView } from "../src/harness/context.js";
+import { compactHistory, KEEP_STEPS, notesPrompt, prune, TOOL_BUDGET, toolView } from "../src/harness/context.js";
 import { fakeRegistry, MODEL } from "./fakes.js";
 
 /** 一个很长的列表：19 项，每项 76 个字段，大半是空值 */
@@ -59,28 +59,34 @@ const big = (name: string) => ({ role: "toolResult", toolName: name, content: [{
 const user = (t: string) => ({ role: "user", content: t });
 const asst = (t: string) => ({ role: "assistant", content: [{ type: "text", text: t }] });
 
-test("compactHistory：只折叠上一轮之前的大工具结果，入参不变", () => {
-  const msgs = [user("u1"), big("list_files"), asst("a1"), user("u2"), big("get_files"), asst("a2"), user("u3")];
-  const out = compactHistory(msgs);
-  assert.match((out[1].content as Array<{ text: string }>)[0].text, /^\[elided: list_files result from an earlier turn \(5000 chars\)/);
-  assert.equal(out[4], msgs[4]);                               // 上一轮（u2）的保留
-  assert.equal((msgs[1].content as Array<{ text: string }>)[0].text.length, 5000);   // 没改入参
-  const two = msgs.slice(0, 4);
-  assert.equal(compactHistory(two), two);                      // 不到 3 轮：原样返回
+const step = (i: number) => [asst(`a${i}`), big(`r${i}`)];
+const steps = (n: number) => [user("task"), ...Array.from({ length: n }, (_, i) => step(i + 1)).flat()];
+const text = (m: { content?: unknown }) => (m.content as Array<{ text: string }>)[0].text;
+
+test("compactHistory：不到 2×KEEP 步原样返回；满了按块折叠最早的 KEEP 步，入参不变", () => {
+  const fifteen = steps(KEEP_STEPS * 2 - 1);
+  assert.equal(compactHistory(fifteen), fifteen);
+  const sixteen = steps(KEEP_STEPS * 2);
+  const out = compactHistory(sixteen);
+  const results = out.filter((m) => m.role === "toolResult");
+  assert.equal(results.filter((m) => text(m).startsWith("[elided: output of an earlier step (5000 chars)")).length, KEEP_STEPS);
+  assert.equal(text(results[KEEP_STEPS]).length, 5000);          // 第 9 步起保留
+  assert.equal(text(sixteen[2]).length, 5000);                  // 没改入参
 });
 
-test("compactHistory：多一轮时，已经折叠的前缀不变（前缀缓存还能命中）", () => {
-  const t3 = [user("u1"), big("a"), asst("a1"), user("u2"), big("b"), asst("a2"), user("u3")];
-  const t4 = [...t3, big("c"), asst("a3"), user("u4")];
-  const before = compactHistory(t3), after = compactHistory(t4);
-  assert.deepEqual(after.slice(0, 4), before.slice(0, 4));    // 第 1 轮的部分完全一样
-  assert.match((after[4].content as Array<{ text: string }>)[0].text, /^\[elided: b/);   // 只有第 2 轮新折叠
+test("compactHistory：边界没动的那几步，折叠后的前缀完全一样（前缀缓存还能命中）", () => {
+  const a = compactHistory(steps(KEEP_STEPS * 2)), b = compactHistory(steps(KEEP_STEPS * 2 + 5));
+  assert.deepEqual(b.slice(0, a.length), a);
 });
 
-test("notesPrompt：对话模式多几条（先查再答、元数据不等于内容），做题模式只有通用说明", () => {
-  assert.ok(notesPrompt("chat").includes("Metadata is not content"));
-  assert.ok(!notesPrompt("task").includes("Metadata is not content"));
-  assert.ok(notesPrompt("task").includes("_truncated"));
+test("compactHistory：短输出不折", () => {
+  const msgs = [user("task"), ...Array.from({ length: KEEP_STEPS * 2 }, () => ({ role: "toolResult", content: [{ type: "text", text: "ok" }] }))];
+  assert.deepEqual(compactHistory(msgs), msgs);
+});
+
+test("notesPrompt：说明输出会被截断、旧输出会被折叠", () => {
+  assert.ok(notesPrompt().startsWith("# Output"));
+  assert.ok(notesPrompt().includes("replaced by a short placeholder"));
 });
 
 // ------------------------------------------------------------------ 在 pi Agent 里
@@ -90,11 +96,11 @@ const listFiles: CallTool = async () => ({ ok: true, text: driveFiles() });
 test("pi 循环：模型看到压紧并截断的结果，system prompt 后面接说明；存下来的上下文也是压紧后的", async () => {
   const seen: any[] = [];
   const r = await piRunner(fakeRegistry([[{ name: "list_files", arguments: {} }], "done"], seen))({
-    mode: "chat", model: MODEL, systemPrompt: "SYS", prompt: "有哪些文件", tools: TOOLS, callTool: listFiles,
+    model: MODEL, systemPrompt: "SYS", prompt: "有哪些文件", tools: TOOLS, callTool: listFiles,
     maxSteps: 50, timeoutMs: 5000 });
   const system = seen[1].systemPrompt as string;
   const toolText = seen[1].messages.find((m: { role: string }) => m.role === "toolResult").content[0].text as string;
-  assert.ok(system.startsWith("SYS\n\n\n# Tool results") && system.includes("Metadata is not content"));
+  assert.ok(system.startsWith("SYS\n\n\n# Output"));
   assert.ok(toolText.length <= TOOL_BUDGET && JSON.parse(toolText).files.length === 19);
   assert.equal(r.transcript.find((t) => t.role === "tool")?.text, toolText);
 });

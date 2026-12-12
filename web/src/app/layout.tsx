@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "oa-gym-pi",
-  description: "在 EnterpriseOps-Gym 企业环境里跑 Agent、看轨迹、判分",
+  title: "oa-pi",
+  description: "在 AppWorld 里跑代码 Agent、看每一步、判分",
 };
 
 export default function RootLayout({
