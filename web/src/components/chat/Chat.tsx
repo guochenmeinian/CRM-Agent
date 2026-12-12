@@ -284,10 +284,10 @@ export default function Chat() {
             </div>
           )}
 
-          {turns.map(t => (
+          {turns.map((t, i) => (
             <div key={t.run_id}>
               <div className={s.userRow}><div className={s.userBubble}>{t.instruction}</div></div>
-              <Turn r={t} live={null} onTests={openTests} onLog={() => setLogOf(t)} />
+              <Turn r={t} live={null} last={i === turns.length - 1 && !live} onTests={openTests} onLog={() => setLogOf(t)} />
             </div>
           ))}
           {live && (

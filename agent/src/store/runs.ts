@@ -7,7 +7,7 @@
 import { stamp, type Db } from "./db.js";
 
 export const SUMMARY_KEYS = ["run_id", "task_id", "scenario", "split", "difficulty", "model", "passed", "completed",
-  "checks_passed", "checks_total", "tool_calls", "tool_errors", "steps", "ms", "tokens", "cost", "error", "tag", "created_at", "free", "instruction", "thread", "parent"] as const;
+  "checks_passed", "checks_total", "tool_calls", "tool_errors", "steps", "ms", "tokens", "cost", "error", "tag", "created_at", "free", "instruction", "thread", "parent", "agent"] as const;
 export const HEX_ID = /^[0-9a-f]{32}$/;
 
 export type RunRecord = Record<string, any> & { run_id: string; task_id: string };
@@ -15,7 +15,7 @@ export type RunRecord = Record<string, any> & { run_id: string; task_id: string 
 export const summary = (r: RunRecord) => Object.fromEntries(SUMMARY_KEYS.map((k) => [k, r[k] ?? null]));
 
 /** 一轮里属于“回答”的字段，其余是题目和指标 */
-const ANSWER_KEYS = ["answer", "error", "calls", "transcript", "usage", "checks", "changes", "context", "replay", "tokens", "cost", "ms", "model"] as const;
+const ANSWER_KEYS = ["answer", "message", "tasks", "error", "calls", "transcript", "usage", "checks", "changes", "context", "replay", "tokens", "cost", "ms", "model"] as const;
 
 export class RunStore {
   constructor(private readonly db: Db) {}

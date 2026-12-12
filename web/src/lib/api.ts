@@ -26,7 +26,9 @@ export type Check = { name: string; passed: boolean; detail?: string };
 /** 一次代码执行 */
 export type Call = { seq: number; turn: number; tool: string; args: { code?: string } & Record<string, unknown>; ok: boolean; ms: number; result: string };
 export type Usage = { prompt: number; cache_read: number; output: number };
-export type TranscriptItem = { role: string; text?: string; toolCalls?: { name: string; args: unknown }[]; toolName?: string; isError?: boolean };
+export type TranscriptItem = { role: string; text?: string; toolCalls?: { name: string; args: unknown }[]; toolName?: string; isError?: boolean;
+  agent?: string; task?: number };
+export type TaskOutcome = { instruction: string; output: string; message: string; steps: number; error: string };
 
 export type RunSummary = {
   run_id: string; task_id: string; scenario: string; split: Split; difficulty: number | null; model: string;
@@ -50,6 +52,7 @@ export type TableChange = {
 export type RunRecord = RunSummary & {
   instruction: string; answer: string; checks: Check[]; calls: Call[];
   usage?: Usage[]; transcript?: TranscriptItem[]; prompt?: string; system_prompt?: string;
+  agent?: string; message?: string; tasks?: TaskOutcome[];
   changes?: TableChange[];
 };
 export type EnvStatus = { url: string; ok: boolean };

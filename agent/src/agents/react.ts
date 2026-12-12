@@ -9,27 +9,31 @@
  *           输出原样包成 "Output:\n```\n...```" 作为下一条用户消息。不截断，不折叠。
  *   结束    交卷（task_completed）或 50 步。
  *
+ * 评测时作为基线（--agent react），和我们的执行 agent（agents/data.ts）在同一批题上对比。模板渲染、取代码块这些工具函数两边共用。
+ *
  * 来源：github.com/StonyBrookNLP/appworld @ 42b5bcf，Apache-2.0（prompts/appworld/LICENSE）。
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { TaskBrief } from "../sandbox/appworld/client.js";
+import type { ActFn } from "../harness/loop.js";
 
 /** src/ 和编译后的 dist/ 都在 agent/ 下一层 */
-const DIR = fileURLToPath(new URL("../../prompts/appworld/", import.meta.url));
+export const PROMPTS = fileURLToPath(new URL("../../prompts/", import.meta.url));
+const DIR = `${PROMPTS}appworld/`;
 const TEMPLATE = readFileSync(`${DIR}react_code_agent.txt`, "utf-8").trimStart();
 const APP_DESCRIPTIONS = readFileSync(`${DIR}app_descriptions.json`, "utf-8");
 
 export interface PromptMessage { role: "user" | "assistant"; content: string }
 
 /** 官方用 Jinja 渲染，模板里只有 {{ main_user.x }}、{{ app_descriptions }}、{{ instruction }} 三种变量 */
-export function renderPrompt(brief: TaskBrief, instruction: string): string {
+export function renderPrompt(brief: TaskBrief, instruction: string, template = TEMPLATE): string {
   const vars: Record<string, string> = {
     "main_user.first_name": brief.supervisor.first_name, "main_user.last_name": brief.supervisor.last_name,
     "main_user.email": brief.supervisor.email, "main_user.phone_number": brief.supervisor.phone_number,
     app_descriptions: APP_DESCRIPTIONS, instruction,
   };
-  return TEMPLATE.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k: string) => {
+  return template.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k: string) => {
     if (!(k in vars)) throw new Error(`prompt variable missing: ${k}`);
     return vars[k];
   }) + "\n\n";
@@ -51,11 +55,9 @@ export function textToMessages(text: string): PromptMessage[] {
   return out;
 }
 
-/** 第一轮的全部消息；最后一条是题目 */
-export const promptMessages = (brief: TaskBrief, instruction: string) => textToMessages(renderPrompt(brief, instruction));
-
-/** 多轮对话的后续一轮：接在上一轮的上下文后面，沿用模板里题目的写法 */
-export const followUpMessage = (instruction: string): PromptMessage => ({ role: "user", content: `Task: ${instruction}\n\n` });
+/** 全部提示词消息；最后一条是题目 */
+export const promptMessages = (brief: TaskBrief, instruction: string, template = TEMPLATE) =>
+  textToMessages(renderPrompt(brief, instruction, template));
 
 /**
  * 官方 extract_code_and_fix_content（ignore_multiple_calls=True）：
@@ -76,3 +78,12 @@ export function outputMessage(output: string): string {
 
 /** 回复里代码块之前的那段话（前端和记录里当作“模型说的话”） */
 export const proseOf = (text: string) => text.replace(/```python\n[\s\S]*?(```|$)/g, "").trim();
+
+/**
+ * 官方 agent 的一步：取第一个代码块执行（没有代码也执行空字符串），输出作为下一条消息；交卷（terminate）就结束。
+ */
+export const reactAct = (): ActFn => async (reply, { call }) => {
+  const { code, content } = extractCode(reply);
+  const r = await call("execute", { code });
+  return { content: `${content}\n\n`, ...(r.terminate ? { done: true } : { next: outputMessage(r.text) }) };
+};

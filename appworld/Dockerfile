@@ -4,7 +4,7 @@
 #   容器只连内部网络，出不了网；进程数、内存、CPU 有上限；cap 全部去掉（见 docker-compose.yml）
 #   编译工具（gcc，psutil 在 arm 上要现编）只在构建阶段，不进最终镜像
 # 一个容器同一时间只跑一道题，并发靠 compose 的 replicas。
-# 启动的是 oa_server.py：官方环境服务原样，外加一个只读接口 /oa/changes（这一题改了哪些数据，和判分同一套比对）。
+# 启动的是 oa_server.py：官方环境服务原样，外加 /oa/changes（这一题改了哪些数据，和判分同一套比对）和 /oa/task（对话时换掉当前任务）。
 FROM python:3.11-slim AS build
 ARG APPWORLD_VERSION=0.1.3.post1
 ENV PIP_NO_CACHE_DIR=1 APPWORLD_CACHE=/opt/appworld-cache

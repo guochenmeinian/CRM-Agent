@@ -107,9 +107,11 @@ harness 和沙盒之间只通过工具列表和 `callTool` 交互，沙盒这一
 
 | 文件 | 内容 |
 |---|---|
-| `agents/react.ts` | 官方 ReAct Code Agent：渲染官方模板、按 USER / ASSISTANT 切消息、取第一个代码块、输出包成 `Output:` 消息 |
+| `agents/react.ts` | 官方 ReAct Code Agent：渲染官方模板、按 USER / ASSISTANT 切消息、取第一个代码块、输出包成 `Output:` 消息；评测基线 |
+| `agents/data.ts` | 执行 Agent：同样写代码，结束时回复 `<output>`/`<message>`，先反思一次；评测时 `<output>` 经 `/oa/submit` 代交 |
+| `agents/orchestrator.ts` | 调度 Agent：对话里和用户说话，把要操作应用的事写成 `<task>` 交给执行 Agent |
 | `prompts/appworld/` | 官方 `react_code_agent/instructions.txt` 原文和应用说明 |
-| 执行 | 模型回复里的 `python` 代码块；查文档在代码里调 `apis.api_docs`，交卷在代码里调 `apis.supervisor.complete_task`，交卷后这一轮立即结束 |
+| 执行 | 模型回复里的 `python` 代码块；查文档在代码里调 `apis.api_docs`；执行 Agent 以不带代码的 `<output>`/`<message>` 回复结束，官方基线在代码里调 `apis.supervisor.complete_task` 结束 |
 | 上下文 | 和官方一样不截断、不折叠 |
 
 ### 3.3 执行前检查和复核

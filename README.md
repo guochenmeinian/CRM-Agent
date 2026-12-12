@@ -1,6 +1,6 @@
 # oa-pi
 
-这是一个基于 [pi](https://github.com/earendil-works/pi) 二次开发的代码 Agent，它替用户在九个日常应用（邮件、待办、备忘录、文件、通讯录短信、音乐、购物、分账、转账）里办事，做法是在一个有状态的 Python 沙盒里写代码调用这些应用的 API。沙盒和题目来自 [AppWorld](https://github.com/StonyBrookNLP/appworld)，每道题跑完以后用题目自带的单元测试检查最终的数据和答案来判分。
+这是一个基于 [pi](https://github.com/earendil-works/pi) 二次开发的个人助手，它替用户在九个日常应用（邮件、待办、备忘录、文件、通讯录短信、音乐、购物、分账、转账）里办事：调度 Agent 和用户多轮对话，把要做的事拆成任务交给执行 Agent，执行 Agent 在一个有状态的 Python 沙盒里写代码调用这些应用的 API。沙盒和题目来自 [AppWorld](https://github.com/StonyBrookNLP/appworld)，每道题跑完以后用题目自带的单元测试检查最终的数据和答案来判分。
 
 ![对话](docs/images/chat.png)
 
@@ -14,7 +14,7 @@
 | 2 | `apis.api_docs.show_api_doc(...)` 查 `search_contacts`、`create_transaction`、`send_text_message` | 每个接口的参数和返回格式 |
 | 3 | 登录 phone 和 venmo，在通讯录里找到 Kristin，再翻出和她的短信 | 短信里说买菜花了 54 美元 |
 | 4 | `create_transaction(amount=54, description="Groceries")`、`send_text_message(message="It is done.")` | 转账和短信都发出去了 |
-| 5 | `apis.supervisor.complete_task()` | 交卷，本题结束 |
+| 5 | 不写代码，回复 `<output></output><message>已还钱并发了短信</message>` | 本题结束，由评测适配器代为交卷 |
 
 判分时检查的是最后的数据：只允许改动 Venmo 转账和短信这几张表，正好新增一笔转给 Kristin、金额 54、备注 Groceries 的转账，正好新增一条内容是 It is done. 的短信，并且没有删掉任何短信。中间某一步报错不影响判分，例如这道题里 Agent 先用手机号登录 Venmo 被拒，改用邮箱后才登录成功。
 
@@ -22,10 +22,13 @@
 
 ## 做了什么
 
-- **代码 Agent**：照搬 AppWorld 官方实验里的 ReAct Code Agent，提示词是官方 `react_code_agent/instructions.txt` 的原文，里面先说明怎么用 `apis.api_docs` 查应用和 API，再给一整道示范题的完整对话，最后是通用、应用、代码和交卷四类注意事项和真正的题目；模型每一步回一段话和一个 `python` 代码块，只执行第一个代码块，代码在环境服务的 IPython 里执行，变量在多次执行之间保留，输出原样包成 `Output:` 消息回给模型，不截断也不折叠，在代码里调用 `apis.supervisor.complete_task()` 交卷后这一轮立刻结束，最多 50 步，temperature 为 0、seed 为 100，和官方配置一样。循环跑在 pi 的 Agent 上，执行代码、交卷判断和步数上限都在它的 `shouldStopAfterTurn` 钩子里完成。
+- **执行 Agent**：写代码办一件事的 agent，以 AppWorld 官方实验里的 ReAct Code Agent 为底，提示词由官方 `react_code_agent/instructions.txt` 改出来，先说明怎么用 `apis.api_docs` 查应用和 API，再给一整道示范题的完整对话，最后是通用、应用、代码和结束四类注意事项和真正的题目；模型每一步回一段话和一个 `python` 代码块，只执行第一个代码块，代码在环境服务的 IPython 里执行，变量在多次执行之间保留，输出原样包成 `Output:` 消息回给模型，最多 50 步，temperature 为 0、seed 为 100。和官方唯一的区别是怎么结束：它不调用 `apis.supervisor.complete_task()`，而是在一条不带代码的回复里给出 `<output>` 和 `<message>`，前者是给评测的答案，不需要答案就空着，后者是给人看的一句话；第一次给出答复时先反思一次，把题目和这件事开始以来改过的数据摆给它看，确认无误后再答一遍，否则接着写代码改。
+- **评测适配器**：执行 Agent 不知道 AppWorld 的"当前任务"和交卷约定，评测时由我们把它的 `<output>` 写进 supervisor 库里当前任务那一行，写法和官方 `complete_task` 一字不差，再调用官方判分；官方判分只从这一行读答案，所以分数和模型自己交卷一样。镜像为此加了 `/oa/submit`。照搬的官方 ReAct 也保留着，用 `--agent react` 跑，作为同一批题上的基线。
+- **调度 Agent**：对话页里和用户说话的 agent，自己不碰应用，需要查或改数据时把事情写成一个或几个 `<task>`，按顺序交给执行 Agent，每个任务一个干净的上下文，拿回每个任务的 `<output>` 和 `<message>` 后再回复用户；打招呼、问前文这类话直接回复。它的上下文只有和用户的对话和任务结果，不含执行 Agent 写的代码，所以多轮对话不会越聊越长；任务要写得自成一体，名字、id、金额都写进去，因为执行 Agent 看不到对话。评测不经过它，题面本身就是一个完整的任务，直接交给执行 Agent。
 - **沙盒**：环境服务跑在自己构建的镜像里，以非 root 用户运行，根文件系统只读，只挂载只读的题目数据，只接入出不了网的内部网络，CPU、内存和进程数都有上限，一个容器同一时间只跑一道题，评测并发靠多副本，agent 服务用 Docker 的 DNS 把服务名展开成每个副本的地址后按借出和归还的方式调度。
-- **改动查询**：镜像在官方环境服务之外只加了一个只读接口 `/oa/changes`，用官方判分时同一套比较方法列出这道题开始以来每张表新增、修改和删除了哪些行，不改库，也不影响判分。
-- **判分链路校验**：在调模型之前，先把官方给的标准解法当作 Agent 的代码放进同一个沙盒、走同一套判分流程跑一遍，用来确认沙盒、客户端和判分是对的，训练集和验证集的 147 道题全部通过。
+- **改动查询**：镜像在官方环境服务之外加了一个只读接口 `/oa/changes`，用官方判分时同一套比较方法列出这道题开始以来每张表新增、修改和删除了哪些行，不改库，也不影响判分。
+- **对话**：自由提问借用一道题的世界，镜像另加了 `/oa/task`，执行 Agent 开始每个任务前把 supervisor 库里当前任务那一行换成这个任务，所以就算模型查 `show_active_task` 也只会看到自己正在做的事，不会看到借来的那道原题。
+- **判分链路校验**：在调模型之前，先把官方给的标准解法当作 Agent 的代码放进同一个沙盒、走同一套判分流程跑一遍，用来确认沙盒、客户端和判分是对的，训练集和验证集的 147 道题全部通过；再把标准解法里的 `complete_task` 换成只记下答案，答案按模型会写在 `<output>` 里的样子转成文字后经评测适配器代交，147 道同样全部通过，说明不调 `complete_task`、由我们代交不影响判分。
 - **网页**：对话界面左上角选一个人，默认在这个人的世界里自由提问，这种运行不判分；也可以从这个人的题里选一道，直接发送就是跑这道题并判分。同一段对话可以接着问，下一轮带着上一轮的完整上下文，数据也停在上一轮结束时的状态。执行过程默认收成一行，展开后是每段代码和输出；右侧面板可以看这道题放进去的数据、这一轮改了哪些数据，以及判分结论和没通过的测试差在哪里；完整上下文里是模型那一次实际收到的全部内容。
 
 ## 题目考什么
@@ -57,16 +60,19 @@ flowchart LR
   web[web · Next.js] -- HTTP + SSE --> api
   subgraph agent[agent · Node]
     api --> run[评测 / 单题运行]
-    run --> harness[harness · 代码 agent 循环]
-    harness -- execute --> episode[sandbox · 一道题]
+    run --> orch[调度 Agent · 对话]
+    orch -- task --> data[执行 Agent · 写代码]
+    run -- 评测 --> data
+    data -- execute --> episode[sandbox · 一道题]
+    run -- 评测适配器 --> episode
     episode --> pool[环境服务池]
   end
   pool -- HTTP --> aw[(AppWorld 环境服务 × N)]
   api --> pg[(Postgres)] & redis[(Redis)]
-  harness -. OTel .-> lf[Langfuse]
+  data -. OTel .-> lf[Langfuse]
 ```
 
-harness 和沙盒之间只通过 `callTool(name, args)` 交互，所以 harness 不需要知道代码在哪里执行。每道题从池里借一个环境服务，载入这道题的数据库后让 Agent 跑一轮，跑完调用环境服务的判分接口，再关闭这道题并把服务还回池里。模型输出、每次代码执行和判分结果都通过 SSE 实时推给前端。每层的取舍见 [docs/architecture.md](docs/architecture.md)，后续计划见 [docs/appworld-plan.md](docs/appworld-plan.md)。
+Agent 和沙盒之间只通过 `callTool(name, args)` 交互，所以 Agent 不需要知道代码在哪里执行，也不需要知道 AppWorld 怎么交卷。评测时每道题从池里借一个环境服务，载入这道题的数据库后让执行 Agent 做题，它最后给出的答案由评测适配器写进去，再调用官方判分接口，然后关闭这道题并把服务还回池里；对话时由调度 Agent 回复用户，不判分。模型输出、每次代码执行和判分结果都通过 SSE 实时推给前端。每层的取舍见 [docs/architecture.md](docs/architecture.md)，后续计划见 [docs/appworld-plan.md](docs/appworld-plan.md)。
 
 ## 技术栈
 
@@ -98,7 +104,8 @@ docker compose up -d --build         # http://localhost:3000
 ## 评测
 
 ```bash
-docker compose exec agent node dist/cli/eval.js --split dev --sample 15    # 不给 --sample 跑整个划分
+docker compose exec agent node dist/cli/eval.js --split dev --sample 15                  # 执行 Agent；不给 --sample 跑整个划分
+docker compose exec agent node dist/cli/eval.js --split dev --sample 15 --agent react    # 官方 ReAct 基线，同一批题
 ```
 
 抽样时同一个场景的三个变体会一起进或一起出，同样的数量每次抽到的是同一批题。网页上的评测页也可以发起一批评测，查看按难度汇总的 TGC 和 SGC，对比两个批次，并点进每道题回放执行过程。
@@ -107,21 +114,21 @@ docker compose exec agent node dist/cli/eval.js --split dev --sample 15    # 不
 
 ```
 agent/src/
-  agents/      官方 ReAct 提示词的渲染、切分和代码块提取
-  harness/     agent 循环（loop）、消息转换（messages）、模型调用和重试（model）、上下文管理（context）、单题运行和批量评测
+  agents/      三个 agent 每一步之后做什么：官方 ReAct（react）、执行 agent（data）、调度 agent（orchestrator）
+  harness/     agent 循环（loop）、消息转换（messages）、模型调用和重试（model）、单题运行和批量评测
   sandbox/     AppWorld 客户端、环境服务池、题库、一道题的 episode
   store/       Postgres / Redis
   obs/         OpenTelemetry trace
   api/         HTTP 接口
   cli/         评测和标准解法校验命令
-agent/prompts/appworld/ 官方提示词原文、应用说明和 Apache-2.0 许可
-appworld/      环境服务镜像和改动查询接口
+agent/prompts/  执行 agent 的提示词；appworld/ 下是官方提示词原文、应用说明和 Apache-2.0 许可
+appworld/      环境服务镜像，以及改动查询、对话换任务、评测代交三个接口
 web/src/components/
   chat/        对话页：回复、执行过程、输入框、选题、完整上下文
   panel/       右侧面板：题目、数据、改动、结果
   eval/        评测页
   ui/          侧栏、抽屉、图标等通用组件
-docs/          架构和计划
+docs/          架构、计划和 457 个 API 的中文一览（appworld-apis.md）
 ```
 
 ## 许可

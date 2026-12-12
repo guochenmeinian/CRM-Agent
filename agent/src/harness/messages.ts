@@ -13,6 +13,9 @@ export interface TranscriptItem {
   toolCalls?: Array<{ name: string; args: unknown }>;
   toolName?: string;
   isError?: boolean;
+  /** 对话里是哪个 agent 的（orchestrator / data），data 的还带第几个任务 */
+  agent?: string;
+  task?: number;
 }
 
 /** 拼接文本块。有些 OpenAI 兼容网关在流末尾把整段文本再发一遍（"AB" + "AB"）：去掉重复块和整体重复。 */
@@ -64,6 +67,8 @@ export function transcriptOf(messages: AnyMsg[]): TranscriptItem[] {
     // 执行输出是一条 "Output:\n```\n...```" 用户消息（官方 ReAct 的格式）：展示时当作执行结果
     const out = m.role === "user" ? /^Output:\n```\n([\s\S]*?)\n?```\n*$/.exec(text) : null;
     if (out) return { role: "tool", toolName: "execute", text: out[1] };
+    // 调度 agent 收到的任务结果
+    if (m.role === "user" && text.startsWith("<result")) return { role: "tool", toolName: "tasks", text: text.trim() };
     return { role: m.role ?? "unknown", text };
   });
 }

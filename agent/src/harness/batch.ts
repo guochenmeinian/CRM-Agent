@@ -10,6 +10,7 @@
  *   SGC（scenario goal completion）  一个场景的 3 个变体全通过才算；比 TGC 更看稳定性
  */
 import type { Config } from "../config.js";
+import type { AgentKind } from "./run.js";
 import { label, type ModelOption } from "../models.js";
 import type { EnvPool } from "../sandbox/appworld/pool.js";
 import { sampleTasks, scenarioOf, type AppWorldTask, type AppWorldTasks, type Split } from "../sandbox/appworld/tasks.js";
@@ -28,6 +29,7 @@ export interface BatchOpts {
   concurrency: number;
   tag?: string;
   resume?: boolean;        // 同一个 tag 下已经跑完（没出错）的题跳过
+  agent?: AgentKind;       // 默认 data（我们的执行 agent）；react = 官方 ReAct 基线
 }
 
 export interface BatchDeps {
@@ -42,7 +44,7 @@ export interface BatchDeps {
 type Row = ReturnType<typeof summary>;
 
 export function batchTag(o: BatchOpts): string {
-  return o.tag || [label(o.model), o.split, o.sample ? `s${o.sample}` : ""].filter(Boolean).join("_");
+  return o.tag || [label(o.model), o.agent === "react" ? "react" : "", o.split, o.sample ? `s${o.sample}` : ""].filter(Boolean).join("_");
 }
 
 export function batchTasks(bank: AppWorldTasks, o: BatchOpts): AppWorldTask[] {
@@ -111,7 +113,7 @@ export async function runBatch(deps: BatchDeps, o: BatchOpts, tasks = batchTasks
   let saving = Promise.resolve();
   const save = (status: "running" | "done") => {
     const rows = [...latest.values()].sort((x, y) => x.task_id.localeCompare(y.task_id));
-    const report = { tag, model: o.model.id, split: o.split, sample: o.sample || null, status, total: tasks.length,
+    const report = { tag, model: o.model.id, agent: o.agent ?? "data", split: o.split, sample: o.sample || null, status, total: tasks.length,
       updated_at: new Date().toISOString(), wall_seconds: Math.round((Date.now() - t0) / 100) / 10, created_at: createdAt,
       summary: summarize(rows), tasks: rows };
     saving = saving.then(() => deps.db.saveBatch(tag, report)).catch((e) => console.error(`[batch] ${tag} 报告保存失败:`, e));
@@ -121,7 +123,7 @@ export async function runBatch(deps: BatchDeps, o: BatchOpts, tasks = batchTasks
   await save("running");
   let n = 0;
   await pool(todo, o.concurrency || deps.pool.size || 1, async (t) => {
-    const rec = await runTask({ config: deps.config, pool: deps.pool, runner: deps.runner, store: deps.store }, t, o.model, { tag });
+    const rec = await runTask({ config: deps.config, pool: deps.pool, runner: deps.runner, store: deps.store }, t, o.model, { tag, agent: o.agent });
     latest.set(t.task_id, summary(rec));
     n++;
     onTask?.(rec, n, todo.length);

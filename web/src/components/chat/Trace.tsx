@@ -6,7 +6,7 @@ import Icon from "../ui/Icon";
 import Steps, { type CodeStep } from "./Steps";
 import s from "./Trace.module.css";
 
-/* 执行过程：收起时是一行摘要，展开是每段代码和输出。跑的时候展开，跑完一会儿自动收起 */
+/* 执行过程：收起时是一行摘要，展开是每段代码和输出。跑的时候展开，跑完一会儿自动收起；没执行代码就不显示 */
 
 export default function Trace({ steps, done, live, elapsed }: { steps: CodeStep[]; done: boolean; live: boolean; elapsed: number }) {
   const [open, setOpen] = useState(live);
@@ -16,8 +16,9 @@ export default function Trace({ steps, done, live, elapsed }: { steps: CodeStep[
   }, [done]);
   const calls = steps.flatMap(st => st.calls);
   const cur = steps[steps.length - 1];
+  if (done && !calls.length) return null;                         // 没执行代码（直接回话）就不显示过程
   const label = done
-    ? (calls.length ? `执行了 ${calls.length} 段代码` : "没有执行代码")
+    ? `执行了 ${calls.length} 段代码`
     : !cur ? "准备环境" : cur.calls.some(c => c.pending) ? "执行代码中" : !cur.done ? "思考中" : "读取输出";
   return (
     <section className={`${s.trace} ${open ? s.open : ""}`}>

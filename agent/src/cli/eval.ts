@@ -4,6 +4,7 @@
  *
  * 用法：npm run eval -- --split dev --sample 15        # 按场景哈希抽 15 道（5 个场景 × 3 个变体），同样的 N 每次是同一批
  *       npm run eval -- --split dev --model turing/gpt-5.6-terra --tag terra --resume
+ *       npm run eval -- --split dev --sample 15 --agent react    # 官方 ReAct 基线，同一批题对比
  * 输出：每题一条运行记录（Postgres sessions 表，kind = eval）；汇总一份批次报告（batches 表，按 tag）。
  * 选题、并发、存报告都在 harness/batch.ts，网页上的“新评测”用的是同一套。
  */
@@ -40,8 +41,9 @@ async function main(): Promise<void> {
   const { values: a } = parseArgs({ options: {
     split: { type: "string", default: "dev" }, limit: { type: "string", default: "0" }, concurrency: { type: "string", default: "0" },
     model: { type: "string", default: "" }, tag: { type: "string", default: "" },
-    sample: { type: "string", default: "0" }, resume: { type: "boolean", default: false },
+    sample: { type: "string", default: "0" }, resume: { type: "boolean", default: false }, agent: { type: "string", default: "data" },
   } });
+  if (a.agent !== "data" && a.agent !== "react") throw new Error("--agent 只能是 data / react");
   if (!isSplit(a.split!)) throw new Error(`--split 只能是 ${SPLITS.join(" / ")}`);
   const model = resolveModel(config, a.model);
   if (!model) throw new Error(`模型 ${a.model || "(默认)"} 不可用；已配置：${catalog(config).map((m) => m.id).join(", ")}`);
@@ -53,11 +55,11 @@ async function main(): Promise<void> {
   const down = (await pool.status()).filter((s) => !s.ok);
   if (down.length) throw new Error(`环境服务连不上：${down.map((s) => s.url).join(", ")}`);
   const opts = { model, split: a.split, sample: Number(a.sample) || 0, limit: Number(a.limit) || 0,
-    concurrency: Number(a.concurrency) || pool.size, tag: a.tag || undefined, resume: a.resume };
+    concurrency: Number(a.concurrency) || pool.size, tag: a.tag || undefined, resume: a.resume, agent: a.agent as "data" | "react" };
   const db = await new PgDb(config.databaseUrl).init();
   const store = new RunStore(db);
   const tasks = batchTasks(bank, opts);
-  console.log(`tag=${batchTag(opts)} model=${model.id}  ${tasks.length} 题，${pool.size} 个环境服务，并发 ${opts.concurrency}`);
+  console.log(`tag=${batchTag(opts)} model=${model.id} agent=${opts.agent}  ${tasks.length} 题，${pool.size} 个环境服务，并发 ${opts.concurrency}`);
 
   const runner = piRunner(new ModelRegistry());
   const out = await runBatch({ config, bank, pool, runner, store, db }, opts, tasks, (rec, n, todo) => {

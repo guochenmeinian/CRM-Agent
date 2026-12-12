@@ -19,18 +19,19 @@ test("一道题 = 一条 trace：eval → agent → generation / tool", async ()
   const runner = piRunner(fakeRegistry([
     "Let me check.\n```python\nprint(1)\n```",
     "Like it.\n```python\napis.spotify.like_song(song_id=1)\n```",
-    "Liked it.\n```python\napis.supervisor.complete_task()\n```",
+    "<output></output>\n<message>Liked it.</message>",
+    "<output></output>\n<message>Liked it.</message>",              // 反思之后再答一次
   ]));
   const rec = await runTask({ config: makeConfig({ appworldData: data }), pool: new EnvPool(["http://env:1"], new FakeAppWorld().fetch), runner },
     new AppWorldTasks(data).get("aaa1111_1")!, MODEL, { tag: "t1" });
-  assert.equal(rec.checks_passed, 2);                           // 喜欢了一首歌，交了卷
+  assert.equal(rec.checks_passed, 2);                           // 喜欢了一首歌，答复经适配器代交
 
   const spans = exporter.getFinishedSpans();
   const by = (n: string) => spans.filter((s) => s.name === n);
-  const [root] = by("eval"), [agent] = by("agent");
+  const [root] = by("eval"), [agent] = by("data agent");
   const gens = by("generation"), tools = by("tool execute");
-  assert.equal(gens.length, 3);
-  assert.equal(tools.length, 3);
+  assert.equal(gens.length, 4);
+  assert.equal(tools.length, 2);
   assert.ok(spans.every((s) => s.spanContext().traceId === root.spanContext().traceId), "全在同一条 trace 里");
   assert.equal(parentOf(root), undefined);
   assert.equal(parentOf(agent), root.spanContext().spanId);
@@ -48,18 +49,18 @@ test("一道题 = 一条 trace：eval → agent → generation / tool", async ()
   assert.equal(g["gen_ai.request.model"], "fake-model");
   assert.equal(g["oa.step"], 1);
   const input = JSON.parse(String(g["langfuse.observation.input"]));
-  assert.equal(input.length, 23);                                // 官方模板切出来的 23 条消息，没有 system
+  assert.equal(input.length, 22);                                // 执行 agent 的模板切出来的 22 条消息，没有 system
   assert.equal(input[0].role, "user");
   assert.deepEqual(JSON.parse(String(g["langfuse.observation.usage_details"])), { input: 10, input_cached_tokens: 0, output: 2 });
   assert.ok(Math.abs(JSON.parse(String(g["langfuse.observation.cost_details"])).total - (10 * 1 + 2 * 2) / 1e6) < 1e-12);
   assert.equal(g["pi.ai.usage.cache_read_tokens"], 0);
-  assert.equal(JSON.parse(String(gens[2].attributes["langfuse.observation.input"])).length, 27, "第 3 步看到完整上下文");
+  assert.equal(JSON.parse(String(gens[2].attributes["langfuse.observation.input"])).length, 26, "第 3 步看到完整上下文");
 
   // 代码执行：参数、第几步
   assert.equal(tools[1].attributes["langfuse.observation.type"], "tool");
   assert.deepEqual(JSON.parse(String(tools[1].attributes["langfuse.observation.input"])), { code: "apis.spotify.like_song(song_id=1)" });
   assert.equal(tools[1].attributes["oa.step"], 2);
-  assert.equal(agent.attributes["oa.steps"], 3);
+  assert.equal(agent.attributes["oa.steps"], 4);
 });
 
 test("postScore：Basic 认证，布尔分数按 0/1 发", async () => {

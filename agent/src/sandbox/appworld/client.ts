@@ -87,6 +87,16 @@ export class AppWorldClient {
     return this.post("/oa/changes", { task_id: taskId, limit });
   }
 
+  /** 对话用：把这一题的当前任务换成 instruction，并清掉交卷状态（镜像里的 /oa/task） */
+  setTask(taskId: string, instruction: string): Promise<unknown> {
+    return this.post("/oa/task", { task_id: taskId, instruction });
+  }
+
+  /** 评测适配器：把 agent 给出的答案写进当前任务，和 complete_task(answer, status) 一样（镜像里的 /oa/submit） */
+  submit(taskId: string, answer: unknown, status: "success" | "fail" = "success"): Promise<unknown> {
+    return this.post("/oa/submit", { task_id: taskId, answer: answer ?? null, status });
+  }
+
   saveState(taskId: string, stateId: string): Promise<string> {
     return this.post("/save_state", { task_id: taskId, state_id: stateId });
   }

@@ -19,6 +19,10 @@ import { join } from "node:path";
  */
 export class FakeAppWorld {
   tasks = new Map<string, { likes: number; completed: boolean }>();
+  /** /oa/task 收到的指令（对话时换掉的当前任务） */
+  retasks: string[] = [];
+  /** /oa/submit 收到的答案（评测适配器代交的） */
+  submits: unknown[] = [];
   closed: string[] = [];
   inits: Array<Record<string, unknown>> = [];
 
@@ -53,6 +57,14 @@ export class FakeAppWorld {
           passes: tests.filter(([, ok]) => ok).map(([r]) => ({ requirement: r, label: "no_op_fail" })),
           failures: tests.filter(([, ok]) => !ok).map(([r]) => ({ requirement: r, trace: `AssertionError: ${r}`, label: "no_op_pass" })) });
       }
+      case "/oa/task":
+        this.retasks.push(body.instruction);
+        t!.completed = false;
+        return out({ instruction: body.instruction, status: null, answer: "<<NOT_GIVEN>>" });
+      case "/oa/submit":
+        this.submits.push(body.answer);
+        t!.completed = true;
+        return out({ answer: JSON.stringify(body.answer), status: body.status });
       case "/oa/changes":
         return out(t!.likes ? [{ model: "spotify.SongLike", counts: { added: t!.likes, updated: 0, removed: 0 }, added: [{ id: 1, song_id: 1 }], updated: [], removed: [] }] : []);
       case "/close":
@@ -117,35 +129,40 @@ export class Clock {
 type Step = ["tool", string, Record<string, unknown>] | ["answer", string] | ["fail", string];
 
 /**
- * 按剧本跑一轮：剧本里的工具调用像真 Agent 一样经 callTool 落到 episode，最后给出回答。
- * 某次调用的结果带 terminate（代码里交了卷）就提前结束，和 pi 的行为一致。
+ * 按剧本跑：每次调用 runner（一段对话）取剧本的下一段。剧本里每一项是模型的一次回复：
+ *   ["tool", "execute", {code}]  回复一个代码块；["answer", text] 回复一段文字；["fail", msg] 这段对话出错。
+ * 每次回复像真 Agent 一样交给 req.act，act 决定接着说（next）还是结束；剧本用完也结束。
+ * 调度 agent 发任务时 act 里会再调 runner，取的是剧本里的下一段——所以剧本按调用的先后排。
  */
 export class FakeAgent {
-  /** prompt = 这一轮的最后一条消息（题目），preamble = 它之前的提示词消息 */
-  seen: Array<{ preamble: string; prompt: string; model: string; history: unknown[] }> = [];
+  /** prompt = 这段对话的最后一条消息，preamble = 它之前的提示词消息 */
+  seen: Array<{ preamble: string; prompt: string; model: string; history: unknown[]; system: string }> = [];
   constructor(public script: Step[][]) {}
 
   runner: TurnRunner = async (req: TurnRequest): Promise<TurnResult> => {
     const history = req.history ?? [];
     const prompt = req.messages.at(-1)!.content;
-    this.seen.push({ preamble: req.messages.slice(0, -1).map((m) => m.content).join(""), prompt, model: req.model.id, history });
+    this.seen.push({ preamble: req.messages.slice(0, -1).map((m) => m.content).join(""), prompt, model: req.model.id, history, system: req.systemPrompt ?? "" });
+    const counter = req.counter ?? { n: 0 };
     const fresh: Array<{ role: string; text: string }> = [{ role: "user", text: prompt }];
-    let answer = "";
-    req.onEvent?.({ type: "step_start", step: 1 });
-    for (const step of this.script.shift() ?? [["answer", "done"]]) {
-      if (step[0] === "fail") return { answer: "", error: step[1], steps: 1, usage: [], transcript: [], messages: history };
-      if (step[0] === "tool") {
-        const r = await req.callTool(step[1], step[2], 1);
-        fresh.push({ role: "tool", text: r.ok ? r.text : `ERROR: ${r.text}` });
-        if (r.terminate) break;
-      } else {
-        answer = step[1];
-        fresh.push({ role: "assistant", text: answer });
-        req.onEvent?.({ type: "text", step: 1, delta: answer });
-      }
+    const script = this.script.shift() ?? [["answer", "done"]];
+    let steps = 0;
+    let last = "";
+    for (const step of script) {
+      if (step[0] === "fail") return { answer: "", error: step[1], steps, usage: [], transcript: [], messages: history };
+      const text = step[0] === "tool" ? `\`\`\`python\n${String(step[2].code ?? "")}\n\`\`\`` : step[1];
+      steps += 1;
+      const at = ++counter.n;
+      req.onEvent?.({ type: "step_start", step: at });
+      req.onEvent?.({ type: "text", step: at, delta: text });
+      fresh.push({ role: "assistant", text });
+      last = text;
+      const a = await req.act(text, { step: at, call: (name, args) => req.callTool(name, args, at) });
+      req.onEvent?.({ type: "step_end", step: at, toolCalls: [], usage: USAGE });
+      if (a.done || a.next === undefined) break;
+      fresh.push({ role: "user", text: a.next });
     }
-    req.onEvent?.({ type: "step_end", step: 1, toolCalls: [], usage: USAGE });
-    return { answer, error: "", steps: 1, usage: [USAGE], transcript: fresh, messages: [...history, ...fresh] };
+    return { answer: last, error: "", steps, usage: Array.from({ length: steps }, () => USAGE), transcript: fresh, messages: [...history, ...fresh] };
   };
 }
 

@@ -13,4 +13,5 @@
 .turn { scroll-margin-top: 12px; }
 .turn + .turn { margin-top: 28px; }
 .turnHead { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; font-size: 12px; font-weight: 600; color: var(--muted-2); }
+.turnHead small { font-weight: 400; color: var(--muted-2); order: 2; }
 .turnHead::after { content: ""; flex: 1; height: 1px; background: var(--border); }

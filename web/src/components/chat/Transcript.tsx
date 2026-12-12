@@ -7,17 +7,27 @@ import Drawer, { Fold, Pre } from "../ui/Drawer";
 import Icon from "../ui/Icon";
 import s from "./Transcript.module.css";
 
-/* 完整上下文：整段对话里模型实际收到的东西——系统提示，然后每一轮的指令、它写的代码和拿回的输出，按顺序。
- * 后一轮是接着前一轮的上下文说的，所以连起来就是模型最后一次看到的全部内容。 */
+/* 完整上下文：整段对话里模型实际收到和说的东西，按先后。评测是一个执行 agent；对话里调度 agent 的每一步后面，
+ * 接着它发出去的任务在执行 agent 那边的全过程（任务、代码、输出、复核）。 */
 
 const ROLE: Record<string, string> = { user: "用户", assistant: "模型", tool: "输出" };
+/** 对话里有两个 agent：调度（和用户说话、发任务）和执行（写代码办任务） */
+const AGENT_ROLE: Record<string, Record<string, string>> = {
+  orchestrator: { user: "用户", assistant: "调度", tool: "任务结果" },
+  data: { user: "任务", assistant: "执行", tool: "输出" },
+};
+
+function roleOf(m: TranscriptItem): string {
+  if (m.agent === "data" && m.role === "user") return m.text?.startsWith("Before you finish") ? "复核" : `任务${m.task ? ` ${m.task}` : ""}`;
+  return (m.agent && AGENT_ROLE[m.agent]?.[m.role]) ?? ROLE[m.role] ?? m.role;
+}
 
 function Item({ m, n }: { m: TranscriptItem; n: number }) {
   const calls = m.toolCalls ?? [];
   return (
     <li className={`${s.item} ${m.role === "tool" ? s.tool : ""} ${m.isError ? s.bad : ""}`}>
       <div className={s.head}>
-        <b>{ROLE[m.role] ?? m.role}</b>
+        <b>{roleOf(m)}</b>
         {m.role === "assistant" && <small>第 {n} 步</small>}
         {m.role === "tool" && m.text && <small>{num(m.text.length)} 字</small>}
       </div>
@@ -35,6 +45,12 @@ export default function Transcript({ turns, focus, onClose }: { turns: RunRecord
   const sys = turns.find(t => t.prompt || t.system_prompt);
   const preamble = sys?.prompt ?? sys?.system_prompt;
   const models = [...new Set(turns.map(t => t.model))].join("、");
+  // 整段对话的用量：每一轮都把之前的上下文重新发一遍，所以输入 token 是逐轮累加的
+  const tokens = turns.reduce((a, t) => a + (t.tokens ? t.tokens.prompt + t.tokens.output : 0), 0);
+  const cached = turns.reduce((a, t) => a + (t.tokens?.cache_read ?? 0), 0);
+  const cost = turns.reduce((a, t) => a + (t.cost ?? 0), 0);
+  const usage = (t: RunRecord) => [t.tokens ? `${num(t.tokens.prompt + t.tokens.output)} tokens` : "", t.cost != null ? `$${t.cost.toFixed(4)}` : ""]
+    .filter(Boolean).join(" · ");
   const box = useRef<HTMLDivElement>(null);
   // 从某一轮点进来就停在那一轮
   useEffect(() => {
@@ -44,7 +60,8 @@ export default function Transcript({ turns, focus, onClose }: { turns: RunRecord
   let step = 0;
   return (
     <Drawer wide onClose={onClose} head={<span className={s.headIcon}><Icon name="layers" size={18} /></span>}
-      title="完整上下文" sub={`${turns.length > 1 ? `${turns.length} 轮 · ` : ""}${total} 条消息 · ${models}`}>
+      title="完整上下文" sub={[turns.length > 1 ? `${turns.length} 轮` : "", `${total} 条消息`, models,
+        `${num(tokens)} tokens${cached ? `（缓存命中 ${num(cached)}）` : ""}`, `$${cost.toFixed(4)}`].filter(Boolean).join(" · ")}>
       <div ref={box}>
         {preamble && (
           <Fold title={sys?.prompt ? "提示词" : "系统提示"} hint={`${num(preamble.length)} 字`}>
@@ -53,7 +70,7 @@ export default function Transcript({ turns, focus, onClose }: { turns: RunRecord
         )}
         {turns.map((t, k) => (
           <section key={t.run_id} data-run={t.run_id} className={s.turn}>
-            {turns.length > 1 && <div className={s.turnHead}>第 {k + 1} 轮</div>}
+            {turns.length > 1 && <div className={s.turnHead}>第 {k + 1} 轮<small>{usage(t)}</small></div>}
             <ol className={s.list}>
               {(t.transcript ?? []).map((m, i) => <Item key={i} m={m} n={m.role === "assistant" ? ++step : step} />)}
             </ol>

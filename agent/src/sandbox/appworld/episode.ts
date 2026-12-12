@@ -2,7 +2,8 @@
  * 一道 AppWorld 题：借一个环境服务 → 载入题目 → 执行 agent 写的代码 → 判分 → 释放。
  *
  * 这是沙盒层和 agent 之间唯一的接口：harness 只拿到 callTool，不知道背后是哪个服务。
- * agent 在代码里调用 apis.supervisor.complete_task(...) 交卷；每次执行后查一下是否已交卷，交了就结束这一轮。
+ * 交卷有两条路：官方 agent 在代码里调 apis.supervisor.complete_task(...)（每次执行后查一下，交了就结束）；
+ * 我们的执行 agent 在最后的回复里给出答案，跑完后由 submit() 写进去（评测适配器），判分一样。
  */
 import type { AppWorldTask } from "./tasks.js";
 import { AppWorldClient, FAILED, type Evaluation, type TableChange, type TaskBrief } from "./client.js";
@@ -28,7 +29,7 @@ export class AppWorldEpisode {
   checks: Check[] = [];
   evaluation: Evaluation | null = null;
   completed = false;
-  /** 这一轮里交了卷（多轮对话时，之前几轮交过卷不算） */
+  /** 这一轮里交了卷 */
   handedIn = false;
   /** 交卷时 complete_task(answer=...) 交的答案；不是问答题就是空 */
   answer = "";
@@ -64,7 +65,15 @@ export class AppWorldEpisode {
     if (!codes.length) return;
     this.notify({ type: "status", stage: "replay", count: codes.length });
     for (const code of codes) await this.client!.execute(this.task.task_id, code);
-    this.completed = await this.client!.completed(this.task.task_id);
+  }
+
+  /**
+   * 对话：把环境里的当前任务换成用户这一轮说的话，并清掉交卷状态。
+   * AppWorld 的 show_active_task / complete_task 读写的就是这一行；不换的话，模型一查会看到借来的那道题。
+   */
+  async retask(instruction: string): Promise<void> {
+    await this.client!.setTask(this.task.task_id, instruction);
+    this.completed = false;
     this.handedIn = false;
   }
 
@@ -77,12 +86,11 @@ export class AppWorldEpisode {
     if (name !== EXECUTE) result = { ok: false, text: `unknown tool: ${name}` };
     else {
       const code = typeof args.code === "string" ? args.code : "";
-      const before = this.completed;
       const out = await this.client!.execute(this.task.task_id, code);
       const ok = !out.startsWith(FAILED);
       this.completed = await this.client!.completed(this.task.task_id);
-      // 这一轮交卷了就结束这一轮。之前几轮已经交过卷时，"已交卷"一直是真的，要看这段代码是不是又调了 complete_task
-      if ((!before && this.completed) || (before && ok && /complete_task\s*\(/.test(code))) this.handedIn = true;
+      // 交卷了就结束这一轮（对话每一轮开始时都清掉了交卷状态，所以这里就是这一轮交的）
+      if (this.completed) this.handedIn = true;
       result = { ok, text: out, ...(this.handedIn ? { terminate: true } : {}) };
     }
     const ms = Date.now() - t0;
@@ -104,6 +112,14 @@ export class AppWorldEpisode {
   /** 这一轮把世界改成了什么样（只读）。镜像没有这个接口时返回空，不影响别的 */
   async readChanges(): Promise<TableChange[]> {
     return this.client!.changes(this.task.task_id, 200).catch(() => []);   // 每张表最多带回 200 行，数据页够看
+  }
+
+  /** 评测适配器：agent 在回复里给出的答案写进当前任务（等同于它自己调 complete_task）。已经自己交过卷就不覆盖 */
+  async submit(answer: unknown, status: "success" | "fail" = "success"): Promise<void> {
+    if (this.handedIn) return;
+    await this.client!.submit(this.task.task_id, answer, status);
+    this.completed = true;
+    this.handedIn = true;
   }
 
   /** 读交卷时交的答案（只读 supervisor 的任务记录，不改库）。判分的题在判完分之后才读，不影响分数 */

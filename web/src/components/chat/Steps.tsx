@@ -11,18 +11,26 @@ import styles from "./Steps.module.css";
 
 export type LiveCall = Pick<Call, "seq" | "args" | "ok" | "ms" | "result"> & { pending?: boolean; completed?: boolean };
 
-/** 模型的回复是一段话加一个 ```python 代码块；代码在执行条目里单独显示，这里只留那段话 */
-const prose = (t: string) => t.replace(/```python\n[\s\S]*?(```|$)/g, "").trim();
+/** 模型的回复是一段话加一个 ```python 代码块；代码在执行条目里单独显示，这里只留那段话。
+ *  执行 agent 的答复只留 <message>；调度 agent 发的任务一行一个 */
+const prose = (t: string) => {
+  const msg = /<message>([\s\S]*?)(<\/message>|$)/.exec(t);
+  if (msg) return msg[1].trim();
+  return t.replace(/```python\n[\s\S]*?(```|$)/g, "").replace(/<output>[\s\S]*?(<\/output>|$)/g, "")
+    .replace(/<task>([\s\S]*?)(<\/task>|$)/g, (_, x: string) => `→ ${x.trim()}\n`).trim();
+};
+const dispatches = (t: string) => /<task>/.test(t);
 export type CodeStep = { n: number; text: string; calls: LiveCall[]; done: boolean };
 
-/** 保存的记录 → 步骤：transcript 里每条 assistant 消息是一步，代码执行按 turn 归到对应的步 */
+/** 保存的记录 → 步骤：transcript 里每条 assistant 消息是一步，代码执行按 turn 归到对应的步。
+ *  留下执行了代码的步和发任务的步；其余是答复（执行 agent 交回的、给用户的），已经显示在答案里，这里不再重复 */
 export function stepsOf(r: RunRecord): CodeStep[] {
   const said = (r.transcript ?? []).filter(x => x.role === "assistant");
   const n = Math.max(said.length, ...r.calls.map(c => c.turn), 0);
   return Array.from({ length: n }, (_, i) => ({
     n: i + 1, text: said[i]?.text ?? "", done: true,
     calls: r.calls.filter(c => c.turn === i + 1),
-  }));
+  })).filter(st => st.calls.length || dispatches(st.text));
 }
 
 /** 实时事件 → 步骤 */
@@ -92,7 +100,7 @@ function Step({ s, live }: { s: CodeStep; live: boolean }) {
   if (!said && !running) return null;
   return (
     <li className={styles.step}>
-      <span className={`${styles.dot} ${running ? styles.dotLive : ""}`}>{running ? <i className={styles.ring} /> : <Icon name="code" size={11} />}</span>
+      <span className={`${styles.dot} ${running ? styles.dotLive : ""}`}>{running ? <i className={styles.ring} /> : <Icon name={dispatches(s.text) ? "flag" : "code"} size={11} />}</span>
       <div className={styles.body}>{said ? <p className={styles.said}>{said}</p> : <div className={styles.shimmer}><i /></div>}</div>
     </li>
   );

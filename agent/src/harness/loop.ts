@@ -1,17 +1,18 @@
 /**
- * Agent 一“轮”：照搬 AppWorld 官方 ReAct Code Agent 的循环，跑在 pi（@earendil-works/pi-agent-core）的 Agent 上。
+ * 跑一段模型对话：pi（@earendil-works/pi-agent-core）的 Agent，没有工具定义，只有文字。
  *
- * 输入：提示词消息（第一轮是官方模板切出来的整段对话，最后一条是题目；后续轮只有一条新题目），多轮对话时还有上一轮结束时的完整上下文。
- * 没有 system prompt，也不给模型工具定义。每一步：
- *   1. 模型回一段话，里面一个 ```python 代码块；
- *   2. 取第一个代码块执行（agents/react.ts 的 extractCode，回复截到这个块为止）；
- *   3. 输出原样包成 "Output:\n```\n...```" 作为下一条用户消息（pi 的 steer 队列），接着调模型。
- * 交卷（执行结果带 terminate）或到 maxSteps 就停。采样、重试见 model.ts；消息格式转换见 messages.ts。
+ * 输入：提示词消息（最后一条是这次要做的事）、可选的 system prompt、多轮时上一轮结束时的完整上下文。
+ * 模型每回一次（一步），交给调用方的 act 决定接下来怎么办——这是 agent 之间唯一不同的地方：
+ *   官方 ReAct（agents/react.ts）  取代码块执行，输出作为下一条消息；交卷就停
+ *   执行 agent（agents/data.ts）   有代码就执行；没代码就是最后的答复，先反思一次再停
+ *   调度 agent（agents/orchestrator.ts） 回复里有 <task> 就交给执行 agent 去做，结果作为下一条消息；没有就是回复用户
+ * act 可以改写这条回复在上下文里的样子（content），给出下一条用户消息（next），或者结束（done）。
+ * 到 maxSteps 也停。采样、重试见 model.ts；消息格式转换见 messages.ts。
  */
 import { Agent } from "@earendil-works/pi-agent-core";
 import { context, trace, type Context, type Span } from "@opentelemetry/api";
 import { attrs, child, fail, json } from "../obs/trace.js";
-import { extractCode, outputMessage, proseOf, type PromptMessage } from "../agents/react.js";
+import type { PromptMessage } from "../agents/react.js";
 import { chatOf, lastAssistantText, textOf, transcriptOf, usageOf, usagesOf, type AnyMsg, type TranscriptItem } from "./messages.js";
 import { modelStream } from "./model.js";
 import type { ModelOption, ModelRegistry, Usage } from "../models.js";
@@ -28,19 +29,32 @@ export type StepEvent =
   | { type: "text"; step: number; delta: string }
   | { type: "step_end"; step: number; toolCalls: string[]; usage: Usage | null };
 
+/** act 的决定：content 改写这条回复在上下文里的样子；next 是下一条用户消息；done 或没有 next 就结束 */
+export interface Act { content?: string; next?: string; done?: boolean }
+
+/** 模型回了一步之后做什么。call 执行代码（带追踪，记到这一步上），step 是这次运行里的全局步号 */
+export type ActFn = (reply: string, ctx: { step: number; call: (name: string, args: Record<string, unknown>) => Promise<ToolResult> }) => Promise<Act>;
+
 export interface TurnRequest {
   model: ModelOption;
-  /** 这一轮新加的消息，最后一条是题目 */
+  /** 这一轮新加的消息，最后一条是这次要做的事 */
   messages: PromptMessage[];
+  systemPrompt?: string;
   callTool: CallTool;
+  act: ActFn;
   maxSteps: number;
   timeoutMs: number;
   onEvent?: (e: StepEvent) => void;
   /** 多轮对话：上一轮结束时的完整上下文（pi 的消息），接着它说 */
   history?: unknown[];
+  /** 一次运行里的步号计数：调度和执行 agent（嵌套在调度的某一步里跑）共用一套步号，前端按步号排 */
+  counter?: { n: number };
+  /** trace 里这段对话的名字 */
+  name?: string;
 }
 
 export interface TurnResult {
+  /** 最后一条模型回复的原文（怎么解读由 agent 决定） */
   answer: string;
   error: string;
   steps: number;
@@ -104,9 +118,11 @@ export function piRunner(registry: ModelRegistry): TurnRunner {
     const preamble = req.messages.slice(0, -1);
     const task = req.messages.at(-1)!;
     const before = [...history, ...preamble.map((m) => (m.role === "user" ? userMsg(m.content) : assistantMsg(m.content, req.model)))];
-    let step = 0;
-    // 可观测：这一轮一个 agent span，挂在调用方的 eval span 下；没开追踪时全是空操作
-    const agentSpan = child(context.active(), "agent", attrs({
+    const counter = req.counter ?? { n: 0 };
+    let step = 0;                          // 这段对话里的第几步
+    let at = 0;                            // 当前这步在整次运行里的步号
+    // 可观测：这段对话一个 agent span，挂在调用方的 span 下；没开追踪时全是空操作
+    const agentSpan = child(context.active(), req.name ?? "agent", attrs({
       "langfuse.observation.type": "agent", "gen_ai.request.model": req.model.id,
       "langfuse.observation.input": task.content, "oa.history_messages": history.length, "oa.max_steps": req.maxSteps,
     }));
@@ -115,28 +131,30 @@ export function piRunner(registry: ModelRegistry): TurnRunner {
     let firstChunk = false;
     const agent: Agent = new Agent({
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      initialState: { systemPrompt: "", model: registry.resolve(req.model), tools: [], messages: before as any },
+      initialState: { systemPrompt: req.systemPrompt ?? "", model: registry.resolve(req.model), tools: [], messages: before as any },
       streamFn: modelStream(registry.streamFn),
-      // 一步 = 一次模型调用 + 执行它的代码。执行完没交卷、没到步数，就把输出作为下一条用户消息接着调模型
+      // 一步 = 一次模型调用 + act。act 给了下一条消息、没到步数，就接着调模型
       shouldStopAfterTurn: async ({ message }) => {
         const m = message as unknown as { content: Array<{ type: string; text?: string }>; stopReason?: string };
         if (m.stopReason === "error" || m.stopReason === "aborted") return true;
-        const { code, content } = extractCode(textOf(m.content));
-        m.content = [{ type: "text", text: `${content}\n\n` }];       // 官方：回复截到第一个代码块，再接两个换行
-        const r = await tracedCall(agentCtx, step, EXECUTE, { code }, req.callTool);
-        if (r.terminate || step >= req.maxSteps) return true;
-        agent.steer(userMsg(outputMessage(r.text)) as never);
+        const call = (name: string, args: Record<string, unknown>) => tracedCall(agentCtx, at, name, args, req.callTool);
+        // act 里可能再跑一段对话（调度 agent 发任务），让它的 span 挂在这段对话下面
+        const a = await context.with(agentCtx, () => req.act(textOf(m.content), { step: at, call }));
+        if (a.content !== undefined) m.content = [{ type: "text", text: a.content }];
+        if (a.done || a.next === undefined || step >= req.maxSteps) return true;
+        agent.steer(userMsg(a.next) as never);
         return false;
       },
     });
     agent.subscribe((e) => {
       if (e.type === "turn_start") {
         step += 1;       // 不能写在 onEvent?.(...) 的参数里：没有 onEvent 时整个调用连同参数都会被跳过
-        req.onEvent?.({ type: "step_start", step });
+        at = ++counter.n;
+        req.onEvent?.({ type: "step_start", step: at });
         gen?.end();
         firstChunk = false;
         gen = child(agentCtx, "generation", attrs({
-          "langfuse.observation.type": "generation", "oa.step": step,
+          "langfuse.observation.type": "generation", "oa.step": at,
           "gen_ai.system": req.model.provider, "gen_ai.request.model": req.model.id, "pi.ai.model": req.model.id,
           "langfuse.observation.model.name": req.model.id,
         }));
@@ -151,11 +169,11 @@ export function piRunner(registry: ModelRegistry): TurnRunner {
         gen.setAttribute("langfuse.observation.input", json(chatOf(agent.state.messages as AnyMsg[]), 60_000));
       }
       else if (e.type === "message_update" && e.assistantMessageEvent.type === "text_delta") {
-        req.onEvent?.({ type: "text", step, delta: e.assistantMessageEvent.delta });
+        req.onEvent?.({ type: "text", step: at, delta: e.assistantMessageEvent.delta });
       } else if (e.type === "message_end" && (e.message as AnyMsg).role === "assistant") {
         const m = e.message as AnyMsg;
         const usage = usageOf(m);
-        req.onEvent?.({ type: "step_end", step, toolCalls: [EXECUTE], usage });
+        req.onEvent?.({ type: "step_end", step: at, toolCalls: [], usage });
         if (gen) {
           gen.setAttributes(attrs({
             "langfuse.observation.output": json({ role: "assistant", content: textOf(m.content) }),
@@ -170,7 +188,7 @@ export function piRunner(registry: ModelRegistry): TurnRunner {
       }
     });
 
-    const prompt = preamble.map((m) => `${m.role.toUpperCase()}:\n${m.content}`).join("");
+    const prompt = (req.systemPrompt ? `SYSTEM:\n${req.systemPrompt}\n\n` : "") + preamble.map((m) => `${m.role.toUpperCase()}:\n${m.content}`).join("");
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<"timeout">((res) => { timer = setTimeout(() => res("timeout"), req.timeoutMs); });
     const freshOf = () => (agent.state.messages as AnyMsg[]).slice(before.length);
@@ -203,7 +221,7 @@ export function piRunner(registry: ModelRegistry): TurnRunner {
     if (agent.state.errorMessage && !said) return finish(failed(`agent error: ${agent.state.errorMessage}`, fresh));
     const last = fresh.at(-1) as { role?: string; stopReason?: string } | undefined;
     if (!said && last?.role === "assistant" && last.stopReason === "length") return finish(failed("output truncated: hit max_tokens", fresh));
-    return finish({ answer: proseOf(said), error: "", steps: step, usage: usagesOf(fresh), transcript: transcriptOf(fresh),
+    return finish({ answer: said, error: "", steps: step, usage: usagesOf(fresh), transcript: transcriptOf(fresh),
       messages: agent.state.messages });
   };
 }

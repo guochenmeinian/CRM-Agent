@@ -33,21 +33,25 @@ flowchart TB
 
 ## 3. 分层和每层的取舍
 
-### 3.1 代码 Agent：照搬官方 ReAct Code Agent
+### 3.1 Agent：执行、调度，以及官方基线
 
-Agent 是 AppWorld 官方实验里的 ReAct Code Agent（`experiments/code/simplified/react_code_agent.py`，配置取自 `experiments/configs/simplified_react_code_agent`），提示词、消息格式、取代码的规则和结束条件都照原样搬过来，只把循环换成跑在 pi 的 Agent 上。没有 system prompt，也不给模型工具定义，每一步是这样的：
+有三个 agent，跑在同一个循环上。循环是 pi 的一个不带工具的 Agent（没有工具定义，只有文字），加上 `shouldStopAfterTurn` 钩子：模型每回一次，钩子把这条回复交给这个 agent 的 `act`，由它决定改写这条回复在上下文里的样子、给出下一条用户消息（用 `steer` 放进队列，循环接着调模型），或者结束；到步数上限也结束。三个 agent 只有 `act` 不同。
+
+**官方 ReAct**（`agents/react.ts`）是 AppWorld 官方实验里的 ReAct Code Agent（`experiments/code/simplified/react_code_agent.py`，配置取自 `experiments/configs/simplified_react_code_agent`），照原样搬过来，评测时用 `--agent react` 作为基线：
 
 1. 模型回一段话，里面一个 ```` ```python ```` 代码块；
 2. 只取第一个完整的代码块执行，回复截到这个代码块为止，后面多写的内容丢掉；最后一个代码块没闭合时，取它并补上结尾的三个反引号；没有代码块时照样执行一段空代码；
 3. 执行输出原样包成 ```` Output:\n```\n...``` ```` 作为下一条用户消息，接着调模型。
 
-交卷是 Agent 在代码里调用 `apis.supervisor.complete_task(answer=...)`。每次执行之后查一下 `/task_completed`，交了就结束这一轮，否则到 50 步停。采样用 temperature 0、seed 100，环境服务用官方默认的 `random_seed=100` 和 `raise_on_extra_parameters=True`。
+交卷是 Agent 在代码里调用 `apis.supervisor.complete_task(answer=...)`，每次执行之后查一下 `/task_completed`，交了就结束，否则到 50 步停。采样用 temperature 0、seed 100，环境服务用官方默认的 `random_seed=100` 和 `raise_on_extra_parameters=True`。
 
-在 pi 里，这个循环是一个不带工具的 Agent 加上 `shouldStopAfterTurn` 钩子：模型每回一次，钩子取出代码执行，交卷或到步数就返回停止，否则把输出用 `steer` 放进队列，循环接着调模型。
+**执行 Agent**（`agents/data.ts`）是评测和对话实际用的。写代码的部分和官方一样，区别在结束方式：回复里有代码块就执行，没有代码块就是最后的答复，格式是 `<output>答案</output><message>给人看的一句话</message>`，不需要答案的任务 `<output>` 空着，做不到的事在 `<message>` 里说明，不拿别的操作顶替。第一次给出答复时，如果之前写过代码，就先反思一次：把题目和这件事开始以来改过的数据（用 `/oa/changes` 算，减掉开始前已有的改动，每张表一行，带几个行号）摆给它，问它有没有做全、有没有多改、答案是不是只有值，对了就原样再答一次，不对就接着写代码改。它完全不知道 AppWorld 的"当前任务"和 `complete_task`，这些由评测适配器处理（3.5）。
 
-### 3.2 提示词：官方原文
+**调度 Agent**（`agents/orchestrator.ts`）只在对话里用，有 system prompt，说明它替谁办事、现在几点、执行 Agent 能操作哪些应用。用户的话需要查或改数据时，它的回复只写一个或几个 `<task>`，钩子按顺序把每个任务交给执行 Agent，每个任务一个新的上下文，但在同一个世界里，前面任务改过的数据和定义的变量都还在；做完把每个任务的 `<output>` 和 `<message>` 包成 `<result>` 作为下一条消息，它再据此回复用户或者继续发任务。不需要应用时直接回复。执行 Agent 看不到对话，所以任务要写得自成一体，例如用户问"Tammy 那三笔的备注分别是什么"，它发出的任务是 "Find the three Venmo payments to Tammy Weaver from the last 7 days and tell me the note attached to each of the three amounts: $10.00, $95.00, and $147.00."。一次运行里调度和执行的步号共用一套计数，执行 Agent 的步骤嵌在调度发任务的那一步里，前端和 trace 都按这个顺序展示。
 
-提示词在 `agent/prompts/appworld/react_code_agent.txt`，是官方 `experiments/prompts/react_code_agent/instructions.txt` 的原文（StonyBrookNLP/appworld 42b5bcf，Apache-2.0）。官方用 Jinja 渲染后按 `USER:` 和 `ASSISTANT:` 切成 23 条消息：
+### 3.2 提示词
+
+官方 ReAct 的提示词在 `agent/prompts/appworld/react_code_agent.txt`，是官方 `experiments/prompts/react_code_agent/instructions.txt` 的原文（StonyBrookNLP/appworld 42b5bcf，Apache-2.0）。官方用 Jinja 渲染后按 `USER:` 和 `ASSISTANT:` 切成 23 条消息：
 
 | 部分 | 内容 |
 |---|---|
@@ -57,6 +61,13 @@ Agent 是 AppWorld 官方实验里的 ReAct Code Agent（`experiments/code/simpl
 | 题目 | 主管的姓名、邮箱、电话，和 `Task: ...` |
 
 应用说明是官方 `task.app_descriptions` 按 `json.dumps(indent=1)` 生成的原文，所有题目都一样，存在 `app_descriptions.json`。主管信息在第一条消息里，所以换题以后前缀缓存不会命中，这一点和官方一致。
+
+执行 Agent 的提示词 `agent/prompts/data_agent.txt` 由上面的原文改出来，只改两处，其余一字不差：
+
+| 位置 | 官方 | 执行 Agent |
+|---|---|---|
+| 示范题最后一步 | 调 `apis.supervisor.complete_task(answer=num_playlists)`，再收到 "Marked the active task complete." | 不写代码，回复 `<output>23</output><message>You have 23 playlists in your Spotify library.</message>`，所以少一条消息，共 22 条 |
+| 注意事项 D | 必须调 `complete_task`，做不到可以 `status="fail"` | 做完回复不带代码块的 `<output>`/`<message>`；不需要答案就空着；做不到就在 message 里说明，不拿别的操作顶替；答案只给值、数字用阿拉伯数字的要求照旧 |
 
 ### 3.3 上下文
 
@@ -74,15 +85,19 @@ Agent 是 AppWorld 官方实验里的 ReAct Code Agent（`experiments/code/simpl
 | 资源 | 每个副本限 1 核、2 GB 内存、256 个进程，去掉全部 capability，禁止提权 |
 | 调度 | compose 起 N 个副本，agent 只配一个 `http://appworld:9000`，启动时用 Docker DNS 解析成每个副本的地址，题目按借出和归还的方式分配，都在用时排队 |
 
-镜像启动的是 `appworld/oa_server.py`，它原样使用官方的环境服务，只多加了一个只读接口 `/oa/changes`，用官方判分时同一套 `changed_model_names` 和 `changed_records` 比较这道题开始时和当前的数据库，返回每张表新增、修改和删除了哪些行，网页上的"改动"就来自这里。环境服务每执行一段代码都会把状态存盘，所以这个接口随时都能调，不改库，也不影响判分。
+镜像启动的是 `appworld/oa_server.py`，它原样使用官方的环境服务，多加了对话用的 `/oa/task`（见 3.7）、评测适配器用的 `/oa/submit`（见 3.5）和一个只读接口 `/oa/changes`，用官方判分时同一套 `changed_model_names` 和 `changed_records` 比较这道题开始时和当前的数据库，返回每张表新增、修改和删除了哪些行，网页上的"改动"就来自这里。环境服务每执行一段代码都会把状态存盘，所以这个接口随时都能调，不改库，也不影响判分。
 
 环境服务本身还有一层 Python 级别的黑名单（例如直接调用 `os.system` 会报"不允许使用"），但官方仓库有人报告过绕过方法，所以把容器当作真正的防线。
 
-### 3.5 判分链路校验
+### 3.5 判分链路校验和评测适配器
 
 在调模型之前，`npm run groundtruth` 把每道题的官方标准解法当作 Agent 的代码，走同一个 episode 和判分流程执行一遍。训练集和验证集的 147 道题全部通过，说明客户端、服务池和判分的对接是对的。
 
 校验时发现一个细节：标准解法默认依赖 `raise_on_failure=False`，也就是接口报错时不抛异常、继续往下执行。例如题目 3ab5b8b_1 要下载歌单里所有点过喜欢的歌，这 22 首里有 1 首已经下载过，标准解法照样对它调用 `download_song`，接口返回 422"这首歌已经下载过"，在默认设置下这会抛异常中断，后面的歌都没下载，147 道里有 11 道因此失败。官方自己的校验也是用 `raise_on_failure=False` 跑的，所以校验命令沿用这个设置，而 Agent 运行时保持默认的抛异常，让模型直接看到报错。
+
+执行 Agent 不调 `complete_task`，评测时由适配器代交。官方判分的每道题的 `evaluation.py` 都从结束时的 supervisor 库读当前任务那一行，用 `json.loads(Task.answer)` 取答案，和标准答案经 `answer_to_text` 归一化后比较（去引号，"7909.0" 和 7909 视为相同，文字数字转成数字）；`status` 只用来设置 `test.task_completed`，不参与判分。所以镜像加的 `/oa/submit` 照着官方 `complete_task` 的写法写这一行（`answer = json.dumps(answer)`，`status`），`<output>` 里的文字按模型调 `complete_task` 时会传的参数还原：空就是 None，是合法 JSON（数字、带引号的字符串）就按 JSON 取，否则就是那段字符串。没给出答复（到步数上限或出错）就不代交，和官方模型没交卷一样。
+
+适配器用 `npm run groundtruth -- --submit` 校验：把标准解法里的 `complete_task` 换成只记下参数，参数按模型会写在 `<output>` 里的样子转成文字，再走上面这条路代交和判分，并确认标准解法自己没有交卷。147 道题全部通过。
 
 ### 3.6 可观测性和评测
 
@@ -92,9 +107,11 @@ Agent 是 AppWorld 官方实验里的 ReAct Code Agent（`experiments/code/simpl
 
 ### 3.7 网页
 
-网页是一个对话界面。左上角选一个人，题库里一共 106 个人，每个人是若干道题的主角。不选题时，就在这个人的默认世界里自由提问：取他的题里场景补丁最少的那道（106 人里有 71 人有一道题完全没放额外数据），用那道题的时间和底库，不判分。选一道题以后，输入框里先放这道题的原始指令，直接发送就是跑这道题并判分；把指令改成别的，就是在这道题的世界里自由提问，同样不判分。
+网页是一个对话界面。左上角选一个人，题库里一共 106 个人，每个人是若干道题的主角。不选题时，就在这个人的默认世界里自由提问：取他的题里场景补丁最少的那道（106 人里有 71 人有一道题完全没放额外数据），用那道题的时间和底库，不判分。
 
-同一段对话可以多轮。每一轮都要占一个环境、重新初始化世界，所以开新一轮时先把之前几轮执行过的代码按顺序在新世界里静默重放一遍，因为 AppWorld 的时间是冻结的、随机种子是固定的，重放出来的数据和 IPython 里的变量与上一轮结束时完全一致；然后把上一轮结束时 pi 的完整消息列表作为这一轮的初始上下文，再接上新的指令。每一轮单独存一条运行记录，用 `thread`（第一轮的 run_id）和 `parent` 串起来，记录里另存这一轮的完整上下文和需要重放的代码。跟进的轮次一律不判分，改动页显示的是从对话开始到现在的累计改动。右侧面板有四页：题目和用户信息；数据，即这道题在共用底库上额外放进去的行，由 agent 服务解析题目目录下的 SQL 补丁得到；改动，即这一轮跑完后各张表和开始时相比的差异；结果，先给出对或不对的结论，只展开没通过的测试，并把断言信息解析成"实际和应为"、"多了哪些和少了哪些"。执行过程默认收成一行，展开后是每段代码和它的输出，完整上下文抽屉里是模型那一次实际收到的提示词和每一条消息。
+借来的世界里，supervisor 库的 `Task` 表还存着原题，`show_active_task` 读的就是它。执行 Agent 的提示词不提这个接口，但它查 supervisor 的 API 列表时能看到，看了就会去做原题，例如用户说"你都知道啥"，模型会查到原题 "How much money have I sent to or received from others on venmo this month so far?"，算出 1592。所以对话里执行 Agent 开始每个任务前，先调用镜像的 `/oa/task` 把这一行的 instruction 换成这个任务，status 清空，answer 恢复成初始的 `<<NOT_GIVEN>>`；这一行不算用户数据，不列进改动。对话由调度 Agent 回复用户（3.1），不判分。选一道题以后，输入框里先放这道题的原始指令，直接发送就是跑这道题并判分；把指令改成别的，就是在这道题的世界里自由提问，同样不判分。
+
+同一段对话可以多轮。每一轮都要占一个环境、重新初始化世界，所以开新一轮时先把之前几轮执行过的代码按顺序在新世界里静默重放一遍，因为 AppWorld 的时间是冻结的、随机种子是固定的，重放出来的数据和 IPython 里的变量与上一轮结束时完全一致；然后把上一轮结束时调度 Agent 的完整消息列表作为这一轮的初始上下文，再接上用户的新消息；执行 Agent 每个任务都从头开始，不带上下文。每一轮单独存一条运行记录，用 `thread`（第一轮的 run_id）和 `parent` 串起来，记录里另存这一轮调度 Agent 的上下文、需要重放的代码，以及这一轮发出的每个任务和它的结果。跟进的轮次一律不判分，改动页显示的是从对话开始到现在的累计改动。右侧面板有四页：题目和用户信息；数据，即这道题在共用底库上额外放进去的行，由 agent 服务解析题目目录下的 SQL 补丁得到；改动，即这一轮跑完后各张表和开始时相比的差异；结果，先给出对或不对的结论，只展开没通过的测试，并把断言信息解析成"实际和应为"、"多了哪些和少了哪些"。执行过程默认收成一行，展开后是每段代码和它的输出，完整上下文抽屉里按先后列出每一条消息，标明是用户、调度、执行、任务结果还是复核，顶上是整段对话的 token 和费用。
 
 ## 4. 为什么用 pi，而不是更大的框架
 
