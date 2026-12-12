@@ -36,7 +36,7 @@ At first you can call `verdict`, `load_tools` and a few common lookups: {{common
 
 # How to check
 
-1. Read the sub-task, the conversation and the list of changes the agent made. Work out what the records should look like now.
+1. Read the sub-task, the conversation and the list of changes the agent made. Make your own checklist from the employee's request first, without looking at the changes: every action the request needs in the {{system}} system, one line each. Count every record to create or change, every notification with its recipient and message, every link and every state change. When the request says all, each or every, write one line per item. Then work out what the records should look like now.
 2. Look up every record the sub-task is about, including records the agent did not touch but should have. Lookups that do not depend on each other can go in the same step.
 3. Compare each record with what was asked:
    - the right record was changed, not a similar one;
@@ -44,7 +44,7 @@ At first you can call `verdict`, `load_tools` and a few common lookups: {{common
    - names, titles, descriptions and quoted text match the request exactly;
    - status, state, priority, category, assignment and dates are what the request or the policy says;
    - links, members, attendees and counts are complete, with nothing missing and nothing extra;
-   - every part of the sub-task was done, including conditions such as "only if" or "after that".
+   - every line of your checklist was done, including conditions such as "only if" or "after that". A missing notification, link or item is a problem.
 4. A field the request did not mention is not a problem, unless the policy or a skill sets it.
 5. Parts of the request that belong to another system are not problems. Another agent handles them. Judge only what can be done in the {{system}} system.
 

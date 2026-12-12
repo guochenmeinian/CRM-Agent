@@ -256,8 +256,8 @@ test("按需加载：常用查询一开始就能调；没加载的工具不执�
   assert.deepEqual(hr.map((x) => x.tools.length), [3, 3, 4, 4, 4]);
   const results = hr.at(-1).messages.filter((m: any) => m.role === "toolResult").map((m: any) => m.content[0].text);
   assert.match(results[0], /No tool loaded\. Unknown, not loaded: hr__nope/);
-  assert.match(results[1], /^ERROR: Not run: hr__list_hr_cases was not loaded[\s\S]*"parameters":\{"type":"object","properties":\{"q"/);
-  assert.equal(results[2], 'ERROR: Not run: hr__list_hr_cases has no parameter "opened_for". Its parameters are: q.');
+  assert.match(results[1], /^Not run: hr__list_hr_cases was not loaded[\s\S]*"parameters":\{"type":"object","properties":\{"q"/);
+  assert.equal(results[2], 'Not run: hr__list_hr_cases has no parameter "opened_for". Its parameters are: q.');
 });
 
 test("查询为空：工具结果后面接一句换个查法的提示（pi 的 afterToolCall），写工具和有结果的不加", async () => {
@@ -290,6 +290,47 @@ test("同一个业务 agent 的两次分派排队执行（同一个库，不并�
   assert.ok(!overlap(log[0], log[1]));
 });
 
+test("来处：写操作参数里的邮箱和编号没出现在对话和查到的结果里就不执行，也不问员工；同一个值再调一次放行", async () => {
+  const seen: any[] = [];
+  const write = (q: string): Call => ({ name: "hr__create_new_hr_case", arguments: { q } });
+  const registry = routedRegistry([
+    [ORCH, [[delegate("hr", "open a case for Robin")], "ok"]],
+    [HR, [
+      [load("hr__get_user_using_email", "hr__create_new_hr_case")],
+      [write("robin@sn.com")],                    // 编的邮箱：不执行
+      [call("hr__get_user_using_email", "Robin")], // 查到真实邮箱
+      [write("robin.monroe@sn.com")],             // 查到过：执行
+      [write("HRC0009999")],                      // 没出现过的编号：不执行
+      [write("HRC0009999")],                      // 同一个值再调：放行
+      [report("done", "created")],
+    ]],
+    [HR_CHECK, [[verdict(true)]]],
+  ], seen);
+  const log: string[] = [];
+  const callTool: CallTool = async (name, args) => {
+    log.push(`${name}:${(args as any).q}`);
+    if (name === "hr__get_user_using_email") return { ok: true, text: JSON.stringify({ user_id: 41, email: "robin.monroe@sn.com" }) };
+    return { ok: true, text: JSON.stringify({ success: true }) };
+  };
+  const asked: string[] = [];
+  const confirm: TurnRequest["confirm"] = async (q) => { asked.push(String((q.args as any).q)); return { approved: true }; };
+  const rejected: string[] = [];
+  const r = await teamRunner(piRunner(registry))(request({ callTool, confirm, onRejected: (n, a) => rejected.push(`${n}:${(a as any).q}`) }));
+
+  assert.deepEqual(log, ["hr__get_user_using_email:Robin", "hr__create_new_hr_case:robin.monroe@sn.com", "hr__create_new_hr_case:HRC0009999"]);
+  assert.deepEqual(asked, ["robin.monroe@sn.com", "HRC0009999"]);   // 拦下的调用不问员工
+  assert.deepEqual(rejected, ["hr__create_new_hr_case:robin@sn.com", "hr__create_new_hr_case:HRC0009999"]);
+  assert.equal(r.delegations![0].status, "done");
+  const results = seen.filter((x) => x.route === HR.source).at(-1).messages.filter((m: any) => m.role === "toolResult").map((m: any) => m.content[0].text);
+  assert.match(results[1], /Not run: "robin@sn\.com" did not come from the request or from any record you looked up/);
+});
+
+test("来处：从参数里取邮箱和编号，纯数字和普通文字不算", async () => {
+  const { references } = await import("../src/agents/grounding.js");
+  assert.deepEqual(references({ to: "Mail derek@globex.com now", ids: ["USER_059", "INC-000001", "HRC0001234"], n: 77, title: "Q3 plan", code: "P1", x: { y: "KB0001" } }),
+    ["derek@globex.com", "USER_059", "INC-000001", "HRC0001234", "KB0001"]);
+});
+
 test("写操作确认：拒绝 → 工具不执行，业务 agent 收到原因；读工具不问；“本轮全部批准”放行后面的", async () => {
   const events: any[] = [];
   const round = new ConfirmRound((e) => events.push(e));
@@ -309,7 +350,7 @@ test("写操作确认：拒绝 → 工具不执行，业务 agent 收到原因�
       [load("hr__get_user_using_email", "hr__create_new_hr_case")],
       [call("hr__get_user_using_email"), call("hr__create_new_hr_case")], [report("blocked", "declined")],
       [load("hr__create_new_hr_case")],
-      [call("hr__create_new_hr_case")], [call("hr__create_new_hr_case")], [report("done", "case created")],
+      [call("hr__create_new_hr_case", "first")], [call("hr__create_new_hr_case", "second")], [report("done", "case created")],
     ]],
     [HR_CHECK, [[verdict(true)]]],
   ], seen);
@@ -397,4 +438,35 @@ test("skill：按系统前缀分给业务 agent；load_tools 的 skills 参数�
   // 正文里提到的工具跟着加载：只认带系统前缀的名字（`status` 是字段），按出现顺序去重
   assert.deepEqual(r.tools, []);
   assert.deepEqual(readSkills(skillsOf("hr", all), ["hr-case-lifecycle"]).tools, ["hr__list_hr_cases", "hr__create_new_hr_case"]);
+});
+
+test("重复：一模一样的写操作成功过就先不执行；参数顺序不同也算同一次；再调一次放行；失败过的和参数不同的不拦", async () => {
+  const seen: any[] = [];
+  const NOTIFY: ToolSpec = { name: "hr__send_notification", description: "send", server: "sn-hr-internal",
+    parameters: { type: "object", properties: { to: { type: "string" }, n: { type: "number" } } } };
+  const write = (args: Record<string, unknown>): Call => ({ name: NOTIFY.name, arguments: args });
+  const registry = routedRegistry([
+    [ORCH, [[delegate("hr", "notify karen@sn.com")], "ok"]],
+    [HR, [
+      [load(NOTIFY.name)],
+      [write({ to: "karen@sn.com", n: 1 })],   // 执行
+      [write({ n: 1, to: "karen@sn.com" })],   // 同样的参数换了顺序：不执行
+      [write({ to: "karen@sn.com", n: 2 })],   // 参数不同：执行，但 gym 回 success:false
+      [write({ to: "karen@sn.com", n: 2 })],   // 上次没成功：照常执行
+      [write({ to: "karen@sn.com", n: 1 })],   // 被拦过一次的再调：放行
+      [report("done", "sent")],
+    ]],
+    [HR_CHECK, [[verdict(true)]]],
+  ], seen);
+  const log: string[] = [];
+  let failOnce = true;
+  const callTool: CallTool = async (name, args) => {
+    log.push(`${name}:${(args as any).n}`);
+    if ((args as any).n === 2 && failOnce) { failOnce = false; return { ok: true, text: JSON.stringify({ success: false, error: "bad" }) }; }
+    return { ok: true, text: JSON.stringify({ success: true }) };
+  };
+  await teamRunner(piRunner(registry))(request({ callTool, tools: [...TOOLS, NOTIFY] }));
+  assert.deepEqual(log, ["hr__send_notification:1", "hr__send_notification:2", "hr__send_notification:2", "hr__send_notification:1"]);
+  const results = seen.filter((x) => x.route === HR.source).at(-1).messages.filter((m: any) => m.role === "toolResult").map((m: any) => m.content[0].text);
+  assert.match(results[2], /^Not run: you already made this exact call in this sub-task/);
 });

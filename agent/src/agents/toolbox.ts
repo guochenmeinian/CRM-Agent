@@ -72,6 +72,11 @@ export class Toolbox {
     this.active = new Set(always);
   }
 
+  /** 是不是这个系统的工具（report、load_tools 这些内部工具不算） */
+  has(name: string): boolean {
+    return this.pool.has(name);
+  }
+
   /** load_tools 的执行：names 是模型点名的，extra 是它读的 skill 带来的（不在这个工具池里的静默跳过） */
   load(names: unknown, extra: string[] = []): { ok: boolean; text: string } {
     const list = Array.isArray(names) ? names.map(String) : [];

@@ -12,6 +12,8 @@
  *   - 确认：业务 agent 的写工具执行前经过 confirm（pi 的 beforeToolCall），调度本身不碰系统、不需要确认
  *   - 追踪：delegate 的工具 span 下面挂着业务 agent 的 agent span，Langfuse 里是一棵树
  *
+ * 来处：写操作参数里的邮箱和编号要在对话、交代或查到的结果里出现过，否则先不执行（见 grounding.ts）。
+ * 重复：同一次分派里一模一样的写操作成功过，再调先不执行（判分常是 COUNT = 1，多一条也算错）。
  * 检查：业务 agent 改过库又报 done 时，review.ts 的检查 agent 只读查库，有问题退回去改（见 review.ts）。
  *
  * 会话里只存调度的上下文（history）。业务 agent 的上下文随分派结束丢掉，只留下 Delegation 记录（含它的 transcript）。
@@ -25,6 +27,7 @@ import {
   type Brief, type Delegation, type Handoff, type TeamContext,
 } from "./protocol.js";
 import { catalog, commonLookups, commonText, LOAD_TOOLS, loadTools, loadToolsSpec, Toolbox } from "./toolbox.js";
+import { Grounding, Repeats } from "./grounding.js";
 import { skillList, skillsOf } from "./skills.js";
 import { MAX_REVIEWS, review, sendBack, type Change, type Review } from "./review.js";
 import { teamOf, type Member } from "./roster.js";
@@ -162,6 +165,12 @@ export function teamRunner(single: TurnRunner): TurnRunner {
         const actor: Actor = { agent: m.key, id };
         const skills = skillsOf(m.key);
         const box = new Toolbox(m.tools, [REPORT, LOAD_TOOLS, ...commonLookups(m.key, m.tools)]);
+        const prompt = briefText(brief, conversation);
+        const grounding = new Grounding(prompt, req.team?.employee ?? "", req.team?.policies[m.key] ?? "");
+        const repeats = new Repeats();
+        // 执行前检查（pi 的 beforeToolCall，排在员工确认之前）：没加载、参数名不对、写操作的值没有来处、重复的写操作
+        const precheck = (name: string, args: Record<string, unknown>) =>
+          box.guard(name, args) ?? (box.has(name) && !isReadOnlyTool(name) ? grounding.check(args) ?? repeats.check(name, args) : null);
         const callTool: CallTool = async (name, args, turn, a) => {
           if (name === LOAD_TOOLS) return loadTools(box, skills, args);
           if (name === REPORT) {
@@ -185,11 +194,15 @@ export function teamRunner(single: TurnRunner): TurnRunner {
             handoff = h;
             return { ok: true, text: "Reported to the coordinator." };
           }
-          const blocked = box.guard(name, args);
+          const blocked = precheck(name, args);
           if (blocked) { req.onRejected?.(name, args, turn, blocked, a); return { ok: false, text: blocked }; }
           calls += 1;
           const r = await req.callTool(name, args, turn, a);
-          if (!isReadOnlyTool(name)) changes.push({ tool: name, args, ok: r.ok, result: r.text });
+          grounding.add(r.text);
+          if (!isReadOnlyTool(name)) {
+            changes.push({ tool: name, args, ok: r.ok, result: r.text });
+            if (r.ok && !/"success"\s*:\s*false/.test(r.text)) repeats.add(name, args, r.text);
+          }
           return r;
         };
         // 查询为空：提示换个查法再下结论（每次分派最多提示 3 次）
@@ -201,12 +214,12 @@ export function teamRunner(single: TurnRunner): TurnRunner {
         const turn = (prompt: string, history: unknown[]) => single({
           mode: "task", actor, confirm: req.confirm, today: req.today,
           model: req.model, systemPrompt: workerPrompt(m, req.team), prompt,
-          tools: [...m.tools, REPORT_SPEC, loadToolsSpec(skills.length > 0)], activeTools: () => box.active, callTool, afterTool, history,
+          tools: [...m.tools, REPORT_SPEC, loadToolsSpec(skills.length > 0)], activeTools: () => box.active, callTool, afterTool, precheck, history,
           onRejected: req.onRejected,
           onEvent: req.onEvent,
           maxSteps: WORKER_MAX_STEPS, timeoutMs: Math.max(1000, deadline - Date.now()),
         });
-        let r = await turn(briefText(brief, conversation), []);
+        let r = await turn(prompt, []);
         // 没调 report 就用文字收尾：接着它的上下文提醒一次，把剩下的做完再交回
         if (!handoff && !r.error && deadline - Date.now() > 1000) {
           const more = await turn(NO_REPORT, r.messages);

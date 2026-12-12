@@ -75,6 +75,11 @@ export interface TurnRequest {
    * 上一步 load 进来的工具下一步就能用。tools 是全集，用来执行和校验。
    */
   activeTools?: () => ReadonlySet<string>;
+  /**
+   * 工具执行前的检查（pi 的 beforeToolCall，排在写操作确认之前）：返回文字就不执行，文字作为错误结果交给模型。
+   * 放在确认之前，员工就不会批准一个随后被拦下的调用。
+   */
+  precheck?: (name: string, args: Record<string, unknown>) => string | null;
   /** 工具执行完、结果交给模型之前（pi 的 afterToolCall）：返回 note 就把它接在工具结果后面 */
   afterTool?: (call: { name: string; args: Record<string, unknown>; text: string }) => string | undefined;
 }
@@ -267,10 +272,13 @@ export function piRunner(registry: ModelRegistry): TurnRunner {
       // 发给模型前折叠更早轮次的工具结果（agent.state.messages 不变，存下来的 history 仍完整）
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       transformContext: async (msgs: any[]) => compactHistory(msgs),
-      // 写操作确认：pi 在参数校验之后、执行之前调这个钩子；返回 block 就不执行，reason 作为错误结果交给模型
-      ...(req.confirm ? { beforeToolCall: async ({ toolCall, args }: { toolCall: { name: string }; args: unknown }) => {
-        if (!needsConfirm(specs.get(toolCall.name))) return undefined;
-        const d = await req.confirm!({ tool: toolCall.name, args: (args ?? {}) as Record<string, unknown>, actor });
+      // 执行前检查和写操作确认：pi 在参数校验之后、执行之前调这个钩子；返回 block 就不执行，reason 作为错误结果交给模型
+      // 先过 precheck（不执行的调用不用问员工），再问确认
+      ...(req.confirm || req.precheck ? { beforeToolCall: async ({ toolCall, args }: { toolCall: { name: string }; args: unknown }) => {
+        const no = req.precheck?.(toolCall.name, (args ?? {}) as Record<string, unknown>);
+        if (no) return { block: true, reason: no };
+        if (!req.confirm || !needsConfirm(specs.get(toolCall.name))) return undefined;
+        const d = await req.confirm({ tool: toolCall.name, args: (args ?? {}) as Record<string, unknown>, actor });
         return d.approved ? undefined : { block: true, reason: d.reason ?? "The employee declined this action." };
       } } : {}),
       // 工具结果的补充说明（例如查询为空时提示换个查法）：接在结果后面，模型看得到，记录里也看得到
