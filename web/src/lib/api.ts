@@ -52,7 +52,7 @@ export type TableChange = {
 export type RunRecord = RunSummary & {
   instruction: string; answer: string; checks: Check[]; calls: Call[];
   usage?: Usage[]; transcript?: TranscriptItem[]; prompt?: string; system_prompt?: string;
-  agent?: string; message?: string; tasks?: TaskOutcome[];
+  agent?: string; executor?: string; trace_id?: string; message?: string; tasks?: TaskOutcome[];
   changes?: TableChange[];
 };
 export type EnvStatus = { url: string; ok: boolean };
@@ -125,7 +125,7 @@ export const deleteThread = (id: string) => send<{ deleted: number }>("DELETE", 
 export const deleteThreads = (ids: string[]) => send<{ deleted: number }>("POST", "/threads/delete", { ids });
 export const envStatus = () => get<EnvStatus[]>("/env/status");
 /** Langfuse 会话页前缀；没开追踪是 null */
-export const getObs = () => get<{ sessions: string | null }>("/obs");
+export const getObs = () => get<{ sessions: string | null; project: string | null }>("/obs");
 
 /** POST 一个流式接口，逐条回调 data: 事件；signal 中止只断开连接，后端那道题照样跑完并保存。 */
 async function streamPost<E>(path: string, body: unknown, onEvent: (e: E) => void, signal?: AbortSignal) {
@@ -153,14 +153,14 @@ async function streamPost<E>(path: string, body: unknown, onEvent: (e: E) => voi
 }
 
 /** 跑一轮：instruction 和原题不同就是在这道题的世界里自由提问，不判分；parent 是接着哪次运行往下说 */
-export const streamRun = (q: { taskId: string; instruction?: string; parent?: string }, model: string, onEvent: (e: RunEvent) => void, signal?: AbortSignal) =>
-  streamPost<RunEvent>("/runs/stream", { task_id: q.taskId, model: model || undefined, instruction: q.instruction, parent: q.parent }, onEvent, signal);
+export const streamRun = (q: { taskId: string; instruction?: string; parent?: string; agent?: string }, model: string, onEvent: (e: RunEvent) => void, signal?: AbortSignal) =>
+  streamPost<RunEvent>("/runs/stream", { task_id: q.taskId, model: model || undefined, instruction: q.instruction, parent: q.parent, agent: q.agent }, onEvent, signal);
 
 /* ---------------------------------------------------------------- 评测批次 */
 
 export type BatchTask = { passed: boolean; run_id: string; error: boolean; checks: string; steps: number; completed: boolean };
 export type Batch = {
-  tag: string; model: string; split: Split | null; sample: number | null; created_at: string;
+  tag: string; model: string; agent: string | null; split: Split | null; sample: number | null; created_at: string;
   n: number; tgc: number; sgc: number; check_rate: number; completed_rate: number;
   by_difficulty: Record<string, { n: number; tgc: number }>;
   avg_steps: number; avg_seconds: number; avg_prompt: number;
@@ -170,5 +170,11 @@ export type Batch = {
 };
 export type Batches = { splits: Record<Split, number>; envs: number; batches: Batch[] };
 export const getBatches = () => get<Batches>("/batches");
-export const startBatch = (b: { model: string; split: Split; sample: number }) =>
+/** 执行 agent 的变体（agent/src/harness/agents/index.ts），第一个是默认 */
+export const AGENTS = ["react+reflect", "react", "official"] as const;
+export type AgentId = (typeof AGENTS)[number];
+export const AGENT_LABEL: Record<AgentId, string> = { "react+reflect": "ReAct + Reflect", react: "ReAct", official: "AppWorld ReAct" };
+/** 记录里的变体名 → 显示名；早先的批次没记变体，跑的是官方 ReAct */
+export const agentLabel = (a?: string | null) => AGENT_LABEL[(a ?? "official") as AgentId] ?? a ?? "";
+export const startBatch = (b: { model: string; split: Split; sample: number; agent: string }) =>
   send<{ tag: string }>("POST", "/batches", { ...b, model: b.model || undefined });

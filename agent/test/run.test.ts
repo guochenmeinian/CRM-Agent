@@ -30,7 +30,7 @@ test("评测：执行 agent 做题 → 反思 → 答复里的 <output> 经评�
     { emit: (e) => events.push(e), tag: "t" });
   assert.deepEqual(env.submits, [null]);                         // 不需要答案的题：代交 None，等同于 complete_task()
   assert.ok(rec.passed && rec.completed);
-  assert.deepEqual([rec.agent, rec.answer, rec.message, rec.steps], ["data", "I liked a song.", "I liked a song.", 4]);
+  assert.deepEqual([rec.agent, rec.answer, rec.message, rec.steps], ["react+reflect", "I liked a song.", "I liked a song.", 4]);
   assert.deepEqual([rec.tool_calls, rec.tool_errors, rec.checks_passed, rec.checks_total], [2, 1, 2, 2]);
   assert.deepEqual([rec.split, rec.scenario, rec.difficulty], ["dev", "aaa1111", 2]);
   // 执行 agent 的提示词：官方模板改了结束方式，最后一条是题目
@@ -54,14 +54,34 @@ test("评测：执行 agent 做题 → 反思 → 答复里的 <output> 经评�
   assert.deepEqual(env.closed, ["aaa1111_2"]);
 });
 
-test("评测基线 --agent react：官方 ReAct，代码里自己交卷，不经适配器", async () => {
+test("消融：--agent official 是官方 ReAct（代码里自己交卷，不经适配器）；--agent react 不反思", async () => {
   const env = new FakeAppWorld();
   const pool = new EnvPool(["http://env:1"], env.fetch);
   const agent = new FakeAgent([[["tool", "execute", { code: "apis.spotify.like_song(song_id=1)" }],
     ["tool", "execute", { code: "apis.supervisor.complete_task()" }], ["answer", "never reached"]]]);
-  const rec = await runTask({ config, pool, runner: agent.runner }, bank.get("aaa1111_2")!, MODEL, { agent: "react" });
-  assert.deepEqual([rec.agent, rec.passed, rec.completed, rec.steps, env.submits], ["react", true, true, 2, []]);
+  const rec = await runTask({ config, pool, runner: agent.runner }, bank.get("aaa1111_2")!, MODEL, { agent: "official" });
+  assert.deepEqual([rec.agent, rec.passed, rec.completed, rec.steps, env.submits], ["official", true, true, 2, []]);
   assert.ok(agent.seen[0].preamble.includes("apis.supervisor.complete_task(answer=num_playlists)"));
+
+  const plain = await runTask({ config, pool, runner: new FakeAgent([[["tool", "execute", { code: "apis.spotify.like_song(song_id=1)" }],
+    final("", "Liked."), ["answer", "never reached"]]]).runner }, bank.get("aaa1111_2")!, MODEL, { agent: "react" });
+  assert.deepEqual([plain.agent, plain.passed, plain.steps, plain.message, env.submits], ["react", true, 2, "Liked.", [null]]);
+});
+
+test("对话也能换执行 agent：选 official 时调度 agent 发的任务交给官方 ReAct，它自己交卷", async () => {
+  const env = new FakeAppWorld();
+  const pool = new EnvPool(["http://env:1"], env.fetch);
+  const agent = new FakeAgent([
+    [["answer", "<task>Like song 1.</task>"], ["answer", "喜欢了。"]],
+    [["tool", "execute", { code: "apis.spotify.like_song(song_id=1)" }], ["tool", "execute", { code: "apis.supervisor.complete_task()" }], ["answer", "never reached"]],
+  ]);
+  const rec = await runTask({ config, pool, runner: agent.runner }, bank.get("aaa1111_1")!, MODEL, { instruction: "Like a song.", agent: "official" });
+  assert.deepEqual([rec.agent, rec.executor, rec.answer, rec.tasks.length, rec.tasks[0].error, env.submits], ["orchestrator", "official", "喜欢了。", 1, "", []]);
+  assert.ok(agent.seen[1].preamble.includes("apis.supervisor.complete_task(answer=num_playlists)"));   // 官方模板
+  // 跟进时换了也不算：沿用第一轮的执行 agent
+  const next = await runTask({ config, pool, runner: new FakeAgent([[["answer", "好的。"]]]).runner }, bank.get("aaa1111_1")!, MODEL,
+    { instruction: "thanks", parent: rec, agent: "react" });
+  assert.equal(next.executor, "official");
 });
 
 test("没给出答复照样判分；Agent 出错、服务连不上都记进 record.error，不抛，服务照样还回池里", async () => {
@@ -105,9 +125,10 @@ test("对话：调度 agent 把要操作应用的事写成 <task> 交给执行 a
   assert.deepEqual(rec.changes, []);
   assert.deepEqual((await store.get(rec.run_id))!.tasks, rec.tasks);
 
-  // 打招呼：不发任务，一步回复
-  const hi = await runTask({ config, pool, runner: new FakeAgent([[["answer", "你好！"]]]).runner }, bank.get("aaa1111_1")!, MODEL, { instruction: "hi" });
-  assert.deepEqual([hi.answer, hi.steps, hi.tool_calls, hi.tasks], ["你好！", 1, 0, undefined]);
+  // 打招呼：不发任务，一步回复，也不借环境
+  const inits = env.inits.length;
+  const hi = await runTask({ config, pool, runner: new FakeAgent([[["answer", "你好！"]]]).runner }, bank.get("aaa1111_1")!, MODEL, { instruction: "hi", changes: true });
+  assert.deepEqual([hi.answer, hi.steps, hi.tool_calls, hi.tasks, hi.changes, env.inits.length], ["你好！", 1, 0, undefined, [], inits]);
   // 和原题一样的指令照常判分
   const same = await runTask({ config, pool, runner: new FakeAgent([[final("", "ok")]]).runner },
     bank.get("aaa1111_1")!, MODEL, { instruction: bank.get("aaa1111_1")!.instruction });

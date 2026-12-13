@@ -13,13 +13,13 @@ export type LiveCall = Pick<Call, "seq" | "args" | "ok" | "ms" | "result"> & { p
 
 /** 模型的回复是一段话加一个 ```python 代码块；代码在执行条目里单独显示，这里只留那段话。
  *  执行 agent 的答复只留 <message>；调度 agent 发的任务一行一个 */
-const prose = (t: string) => {
+export const prose = (t: string) => {
   const msg = /<message>([\s\S]*?)(<\/message>|$)/.exec(t);
   if (msg) return msg[1].trim();
   return t.replace(/```python\n[\s\S]*?(```|$)/g, "").replace(/<output>[\s\S]*?(<\/output>|$)/g, "")
     .replace(/<task>([\s\S]*?)(<\/task>|$)/g, (_, x: string) => `→ ${x.trim()}\n`).trim();
 };
-const dispatches = (t: string) => /<task>/.test(t);
+export const dispatches = (t: string) => /<task>/.test(t);
 export type CodeStep = { n: number; text: string; calls: LiveCall[]; done: boolean };
 
 /** 保存的记录 → 步骤：transcript 里每条 assistant 消息是一步，代码执行按 turn 归到对应的步。

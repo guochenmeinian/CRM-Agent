@@ -12,8 +12,8 @@ out/
 agent/.env
 *.pem
 
-# Data / runtime：AppWorld 数据要求公开再分发时加密，不进 git，make appworld-data 下载
-data/external/
+# Data / runtime：AppWorld 数据要求公开再分发时加密，不进 git，make appworld-data 下载；评测报告等也在 data/ 下
+data/
 *.log
 
 # OS / IDE

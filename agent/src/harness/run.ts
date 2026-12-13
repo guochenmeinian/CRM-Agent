@@ -1,32 +1,33 @@
 /**
  * 跑一次（借环境服务 → 载入这道题的世界 → agent → 判分或回复 → 释放）并返回运行记录。API 的单题运行、对话和批量评测共用。
  *
- *   评测  题面直接交给执行 agent（agents/data.ts）；它最后给出的 <output> 由 episode.submit 写进当前任务（评测适配器），
- *         再跑官方判分。--agent react 换成照搬的官方 ReAct（自己调 complete_task），作基线对比。
- *   对话  调度 agent（agents/orchestrator.ts）和用户说话，要操作应用时把任务发给执行 agent，一个任务一个干净的上下文。
+ *   评测  题面直接交给执行 agent（agents/react/）；它最后给出的 <output> 由 episode.submit 写进当前任务（评测适配器），
+ *         再跑官方判分。--agent 选变体（agents/index.ts），official 是照搬的官方 ReAct（自己调 complete_task），作基线。
+ *   对话  调度 agent（agents/orchestrator/）和用户说话，要操作应用时把任务发给执行 agent，一个任务一个干净的上下文。
  *         不判分。下一轮接着调度 agent 的上下文说；世界靠重放之前执行过的代码接上。
  */
 import { randomUUID } from "node:crypto";
 import type { Config } from "../config.js";
 import { cost, type ModelOption, type Usage } from "../models.js";
 import { AppWorldEpisode } from "../sandbox/appworld/episode.js";
-import type { TableChange } from "../sandbox/appworld/client.js";
+import type { TableChange, TaskBrief } from "../sandbox/appworld/client.js";
 import type { EnvPool } from "../sandbox/appworld/pool.js";
 import { scenarioOf, type AppWorldTask } from "../sandbox/appworld/tasks.js";
 import type { Emit, ToolCall } from "../sandbox/types.js";
 import type { RunRecord, RunStore } from "../store/runs.js";
 import type { StepEvent, TranscriptItem, TurnRequest, TurnResult, TurnRunner } from "./loop.js";
-import { promptMessages, proseOf, reactAct } from "../agents/react.js";
-import { DATA_TEMPLATE, answerValue, changesSince, dataAct, type Final } from "../agents/data.js";
-import { orchestratorAct, orchestratorPrompt, type TaskOutcome } from "../agents/orchestrator.js";
+import { proseOf } from "./agents/shared.js";
+import { officialAct, officialMessages } from "./agents/official/index.js";
+import { answerValue, changesSince, reactAct, reactMessages, type Final } from "./agents/react/index.js";
+import { orchestratorAct, orchestratorPrompt, type TaskOutcome } from "./agents/orchestrator/index.js";
+import { AGENTS, DEFAULT_AGENT, isAgent, type AgentName } from "./agents/index.js";
 import { attrs, currentTraceId, fail, inSpan, scoreChecks, traceAttrs } from "../obs/trace.js";
 
-/** 评测用哪个 agent：data = 我们的执行 agent（默认），react = 官方 ReAct 基线 */
-export type AgentKind = "data" | "react";
 
 export interface RunOpts {
   emit?: Emit;
-  agent?: AgentKind;
+  /** 评测用哪个执行 agent（agents/index.ts 的变体），默认 react+reflect */
+  agent?: AgentName;
   tag?: string;
   /** 自己写的指令：在这道题的世界里（同一个人、同一份数据）问别的。和原题不同就不判分 */
   instruction?: string;
@@ -34,6 +35,8 @@ export interface RunOpts {
   changes?: boolean;
   /** 多轮对话：接着这次运行往下说（同一个世界、同一份上下文）。跟进的每一轮都不判分 */
   parent?: RunRecord;
+  /** 运行 id（不给就生成）；Langfuse 的 session 要在开始前知道它 */
+  id?: string;
 }
 
 /** 接着 parent 说之前要在新世界里重放的代码：parent 之前几轮的，加上 parent 自己这一轮的 */
@@ -65,10 +68,12 @@ export interface RunDeps {
 }
 
 /** 异常不外抛，记在 record.error。一道题一条 trace（名字 eval，标签是数据集划分、模型、评测批次）。 */
-export function runTask(deps: RunDeps, task: AppWorldTask, model: ModelOption, opts: RunOpts = {}): Promise<RunRecord> {
+export function runTask(deps: RunDeps, task: AppWorldTask, model: ModelOption, o: RunOpts = {}): Promise<RunRecord> {
+  const opts = { ...o, id: o.id ?? randomUUID().replaceAll("-", "") };
   return inSpan("eval", traceAttrs({
     // 一个评测批次（tag）在 Langfuse 里是一个 session，批次里每道题一条 trace
-    name: "eval", sessionId: opts.tag ? `eval:${opts.tag}` : undefined, userId: task.supervisor.email || undefined,
+    // 网页上的运行：一段对话一个 session（题目页的一次运行自成一段）
+    name: "eval", sessionId: opts.tag === "ui" ? `chat:${opts.parent ? opts.parent.thread || opts.parent.run_id : opts.id}` : opts.tag ? `eval:${opts.tag}` : undefined, userId: task.supervisor.email || undefined,
     tags: ["eval", task.split, model.id, opts.tag ?? ""], input: freeInstruction(task, opts.instruction) || task.instruction,
     metadata: { task_id: task.task_id, split: task.split, difficulty: task.difficulty },
   }), async (span) => {
@@ -81,11 +86,14 @@ export function runTask(deps: RunDeps, task: AppWorldTask, model: ModelOption, o
   });
 }
 
+/** 题面信息直接从题库取（和 /initialize 返回的一样），调度 agent 不用等环境 */
+const briefOf = (t: AppWorldTask): TaskBrief => ({ task_id: t.task_id, instruction: t.instruction, supervisor: t.supervisor, datetime: t.datetime });
+
 /** 调度 agent 最多来回几步（每步可以发好几个任务） */
 const ORCHESTRATOR_STEPS = 8;
 
 async function runTaskInner(deps: RunDeps, task: AppWorldTask, model: ModelOption, opts: RunOpts): Promise<RunRecord> {
-  const ep = new AppWorldEpisode(task, deps.pool, randomUUID().replaceAll("-", ""));
+  const ep = new AppWorldEpisode(task, deps.pool, opts.id ?? randomUUID().replaceAll("-", ""));
   ep.emit = opts.emit ?? null;
   const parent = opts.parent;
   const free = parent ? (opts.instruction?.trim() ?? "") : freeInstruction(task, opts.instruction);
@@ -101,44 +109,61 @@ async function runTaskInner(deps: RunDeps, task: AppWorldTask, model: ModelOptio
   let error = "";
   let changes: TableChange[] | null = null;
   const tasks: TaskOutcome[] = [];
-  const agent = free ? "orchestrator" : opts.agent ?? "data";
+  // 一段对话开始以后执行 agent 就定了：跟进沿用第一轮的
+  const variant: AgentName = (parent?.executor && isAgent(parent.executor) ? parent.executor : opts.agent) ?? DEFAULT_AGENT;
+  const agent = free ? "orchestrator" : variant;
   const common = (): Pick<TurnRequest, "model" | "callTool" | "maxSteps" | "timeoutMs" | "onEvent" | "counter"> => ({
     model, callTool: (name, args, t) => ep.callTool(name, args, t),
     maxSteps: deps.config.maxSteps, timeoutMs: deps.config.timeoutMs, onEvent: relay(ep), counter,
   });
   const keep = (t: TurnResult) => { usage.push(...t.usage); steps += t.steps; if (t.prompt && !prompt) prompt = t.prompt; };
 
-  /** 执行 agent 做一件事；反思时只看这件事开始以后改过的数据 */
+  // 借环境、载入世界、重放之前几轮的代码。对话里只在第一次发任务时才做：打招呼、问前文这类话不需要环境
+  let ready: Promise<TaskBrief> | null = null;
+  const env = () => (ready ??= ep.setup().then(async (b) => { await ep.replay(replay); return b; }));
+
+  /** 执行 agent（react / react+reflect）做一件事；反思时只看这件事开始以后改过的数据 */
   const runData = async (instruction: string, n?: number): Promise<{ turn: TurnResult; final: Final | null }> => {
-    const brief = ep.brief!;
-    const base = await ep.readChanges();
+    const brief = await env();
+    const reflect = AGENTS[variant].reflect;
+    const base = reflect ? await ep.readChanges() : [];
     let final: Final | null = null;
     const turn = await deps.runner({
-      ...common(), name: "data agent", messages: promptMessages(brief, instruction, DATA_TEMPLATE),
-      act: dataAct({ instruction, changes: async () => changesSince(base, await ep.readChanges()), onFinal: (f) => { final = f; } }),
+      ...common(), name: "data agent", messages: reactMessages(brief, instruction),
+      act: reactAct({ instruction, onFinal: (f) => { final = f; },
+        ...(reflect ? { changes: async () => changesSince(base, await ep.readChanges()) } : {}) }),
     });
     keep(turn);
     transcript.push(...turn.transcript.map((x) => ({ ...x, agent: "data", ...(n ? { task: n } : {}) })));
     return { turn, final };
   };
 
+  /** 对话里选了官方 ReAct：它用 complete_task 交卷，交的答案当 <output>，最后说的话当 <message> */
+  const runOfficial = async (instruction: string, n: number): Promise<{ turn: TurnResult; final: Final | null }> => {
+    const brief = await env();
+    const turn = await deps.runner({ ...common(), name: "official agent", messages: officialMessages(brief, instruction), act: officialAct() });
+    keep(turn);
+    transcript.push(...turn.transcript.map((x) => ({ ...x, agent: "data", task: n })));
+    const output = ep.handedIn ? await ep.readAnswer() : "";
+    return { turn, final: turn.error ? null : { output, message: proseOf(turn.answer) || output } };
+  };
+
   try {
-    const brief = await ep.setup();
-    await ep.replay(replay);
     if (free) {
       // 对话：调度 agent 接着上一轮的上下文说；它发的每个任务在 act 里交给执行 agent，执行 agent 的记录插在发任务的那一步后面
       const nested: TranscriptItem[][] = [];
       let k = 0;
       const turn = await deps.runner({
-        ...common(), name: "orchestrator", systemPrompt: orchestratorPrompt(brief), maxSteps: ORCHESTRATOR_STEPS,
+        ...common(), name: "orchestrator", systemPrompt: orchestratorPrompt(briefOf(task)), maxSteps: ORCHESTRATOR_STEPS,
         timeoutMs: deps.config.timeoutMs * 3, messages: [{ role: "user", content: free }],
         ...(parent ? { history: (parent.context as unknown[] | undefined) ?? [] } : {}),
         act: async (reply, ctx) => {
           const at = k++;
           const mark = transcript.length;
           const a = await orchestratorAct(async (instruction) => {
+            await env();
             await ep.retask(instruction);     // AppWorld 的“当前任务”跟着换，执行 agent 查到的就是这件事
-            const { turn: t, final } = await runData(instruction, tasks.length + 1);
+            const { turn: t, final } = AGENTS[variant].official ? await runOfficial(instruction, tasks.length + 1) : await runData(instruction, tasks.length + 1);
             const o: TaskOutcome = { instruction, output: final?.output ?? "", message: final?.message ?? "", steps: t.steps,
               error: t.error || (final ? "" : "stopped before giving a final reply") };
             tasks.push(o);
@@ -157,15 +182,16 @@ async function runTaskInner(deps: RunDeps, task: AppWorldTask, model: ModelOptio
       prompt = [turn.prompt, prompt].filter(Boolean).join("\n\n");
       context = turn.messages;
       answer = turn.error ? "" : turn.answer;
-    } else if (agent === "react") {
-      const turn = await deps.runner({ ...common(), name: "agent", messages: promptMessages(brief, brief.instruction), act: reactAct() });
+    } else if (AGENTS[variant].official) {
+      const brief = await env();
+      const turn = await deps.runner({ ...common(), name: "agent", messages: officialMessages(brief, brief.instruction), act: officialAct() });
       keep(turn);
       transcript = turn.transcript;
       error = turn.error;
       answer = proseOf(turn.answer);
     } else {
       // 评测：执行 agent 做题，它给出的 <output> 经评测适配器写进当前任务，然后照常判分
-      const { turn, final } = await runData(brief.instruction);
+      const { turn, final } = await runData((await env()).instruction);
       error = turn.error;
       if (final) {
         await ep.submit(answerValue(final.output));
@@ -173,7 +199,8 @@ async function runTaskInner(deps: RunDeps, task: AppWorldTask, model: ModelOptio
       }
     }
     if (!free) await ep.evaluate();
-    if (opts.changes) changes = await ep.readChanges();
+    // 这一轮没借环境（没发任务）：数据和上一轮结束时一样，改动沿用上一轮的
+    if (opts.changes) changes = ready ? await ep.readChanges() : ((parent?.changes as TableChange[] | undefined) ?? []);
   } catch (e) {
     console.error(`[run] ${ep.id} failed:`, e);
     error = error || errText(e).slice(0, 500);
@@ -183,7 +210,8 @@ async function runTaskInner(deps: RunDeps, task: AppWorldTask, model: ModelOptio
   if (error) ep.notify({ type: "error", message: error });
   const rec: RunRecord = {
     run_id: ep.id, task_id: task.task_id, scenario: scenarioOf(task.task_id), split: task.split,
-    difficulty: task.difficulty ?? null, instruction: free || task.instruction, free: !!free, agent,
+    difficulty: task.difficulty ?? null, instruction: free || task.instruction, free: !!free, agent, ...(free ? { executor: variant } : {}),
+    ...(currentTraceId() ? { trace_id: currentTraceId() } : {}),
     passed: ep.passed, completed: ep.handedIn,
     // 多轮：thread 是第一轮的 run_id。对话页的运行带上调度 agent 的上下文和要重放的代码，下一轮接着用
     thread: parent ? (parent.thread || parent.run_id) : ep.id, parent: parent?.run_id ?? null,

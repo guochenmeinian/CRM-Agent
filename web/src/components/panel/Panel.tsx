@@ -13,8 +13,8 @@ import s from "./Panel.module.css";
 
 export type PanelTab = "task" | "data" | "tests";
 
-export default function Panel({ task, graded, checks, answer, record, tab, onTab, onClose }: {
-  task: TaskDetail; graded: boolean; checks: Check[] | null; answer?: string; record: RunRecord | null;
+export default function Panel({ task, graded, checks, answer, record, tab, onTab, onClose, trace }: {
+  task: TaskDetail; graded: boolean; checks: Check[] | null; answer?: string; record: RunRecord | null; trace?: string | null;
   tab: PanelTab; onTab: (t: PanelTab) => void; onClose: () => void;
 }) {
   const [w, setW] = useState(panelWidth);
@@ -51,6 +51,7 @@ export default function Panel({ task, graded, checks, answer, record, tab, onTab
           {tabBtn("data", "数据")}
           {graded && tabBtn("tests", "结果")}
         </div>
+        {trace && <a className={s.lf} href={trace} target="_blank" rel="noreferrer">Langfuse<Icon name="arrow" size={11} /></a>}
         <button className={s.close} onClick={onClose} aria-label="关闭"><Icon name="x" size={16} /></button>
       </div>
       <div className={s.body}>
@@ -68,7 +69,7 @@ export default function Panel({ task, graded, checks, answer, record, tab, onTab
             </dl>
           </div>
         ) : tab === "data" ? <Db taskId={task.task_id} changes={record?.changes} />
-          : checks?.length ? <Verify checks={checks} answer={answer} expected={task.expected_answer} expectedFirst={task.expected_first} />
+          : checks?.length ? <Verify checks={checks} changes={record?.changes} answer={answer} expected={task.expected_answer} expectedFirst={task.expected_first} />
           : <p className={s.quiet}>还没有测试结果</p>}
       </div>
     </aside>

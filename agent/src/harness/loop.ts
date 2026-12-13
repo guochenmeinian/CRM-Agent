@@ -12,7 +12,7 @@
 import { Agent } from "@earendil-works/pi-agent-core";
 import { context, trace, type Context, type Span } from "@opentelemetry/api";
 import { attrs, child, fail, json } from "../obs/trace.js";
-import type { PromptMessage } from "../agents/react.js";
+import type { PromptMessage } from "./agents/shared.js";
 import { chatOf, lastAssistantText, textOf, transcriptOf, usageOf, usagesOf, type AnyMsg, type TranscriptItem } from "./messages.js";
 import { modelStream } from "./model.js";
 import type { ModelOption, ModelRegistry, Usage } from "../models.js";

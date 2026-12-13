@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
-  envStatus, getBatches, listTasks, SPLIT_LABEL, SPLITS, startBatch,
+  AGENT_LABEL, AGENTS, agentLabel, envStatus, getBatches, listTasks, SPLIT_LABEL, SPLITS, startBatch,
   type Batch, type Batches, type BatchTask, type EnvStatus, type Split, type TaskRow,
 } from "@/lib/api";
 import Icon from "../ui/Icon";
+import { QuizTabs } from "../chat/Questions";
 import ModelPicker, { useModelChoice } from "../ui/ModelPicker";
 import Sidebar from "../ui/Sidebar";
 import { usePeople } from "../ui/people";
@@ -24,7 +25,14 @@ const day = (t: string) => (t ? `${Number(t.slice(5, 7))}月${Number(t.slice(8, 
 const short = (m: string) => m.split("/").pop() ?? m;
 const errMsg = (e: unknown) => String(e instanceof Error ? e.message : e);
 const splitName = (b: Batch) => (b.split ? SPLIT_LABEL[b.split] : "");
-const setup = (b: Batch) => [splitName(b), b.sample ? `抽样 ${b.sample} 题` : `${b.total} 题`].filter(Boolean).join(" · ");
+const setup = (b: Batch) => [agentLabel(b.agent), `${splitName(b)} ${b.sample ? `抽 ${b.total} 题` : `全部 ${b.total} 题`}`].filter(Boolean).join(" · ");
+/** 场景：同一件事的几道变体题（题号下划线前一样）。SGC 算的是其中每道都通过的场景 */
+const scenarios = (b: Batch) => {
+  const m = new Map<string, boolean>();
+  for (const [id, t] of Object.entries(b.tasks)) { const k = id.split("_")[0]; m.set(k, (m.get(k) ?? true) && t.passed); }
+  return { n: m.size, ok: [...m.values()].filter(Boolean).length };
+};
+const passedOf = (b: Batch) => Object.values(b.tasks).filter(t => t.passed).length;
 
 export default function Eval() {
   const { people, person, pick } = usePeople();
@@ -71,7 +79,7 @@ export default function Eval() {
       <Sidebar open={sideOpen} onToggle={() => setSideOpen(v => !v)} servers={servers}
         people={people} person={person} onPick={p => pick(p.email)} nav={<>
         <Link href="/"><Icon name="chat" size={16} />对话</Link>
-        <button className={cs.envOn} onClick={() => go({})}><Icon name="chart" size={16} />评测</button>
+        <Link href="/eval" className={cs.envOn}><Icon name="chart" size={16} />评测</Link>
       </>}>
         <div className={cs.history}>
           <div className={cs.historyTitle}><span>评测记录</span></div>
@@ -79,7 +87,7 @@ export default function Eval() {
           {batches.map(b => (
             <div key={b.tag} className={`${cs.historyItem} ${b.tag === runTag ? cs.historyActive : ""}`} onClick={() => go({ run: b.tag })} title={b.tag}>
               {b.status === "running" ? <i className={s.spin} /> : <Icon name="chart" size={15} className={cs.historyIcon} />}
-              <span>{short(b.model)} · {splitName(b)}</span>
+              <span>{agentLabel(b.agent)} · {short(b.model)}</span>
               <small className={s.histScore}>{b.n ? pct(b.tgc) : "—"}</small>
             </div>
           ))}
@@ -88,7 +96,8 @@ export default function Eval() {
 
       <section className={cs.main}>
         <header className={cs.header}>
-          <button className={s.crumbRoot} onClick={() => go({})}>评测</button>
+          <QuizTabs on="batch" />
+          <button className={s.crumbRoot} onClick={() => go({})}>全部批次</button>
           {run && <><Icon name="arrow" size={12} className={s.crumbSep} /><b className={s.crumb}>{short(run.model)} · {splitName(run)}</b></>}
           <span className={cs.grow} />
           <button className={s.newBtn} onClick={() => { go({}); setCreating(true); }}><Icon name="plus" size={14} />新评测</button>
@@ -141,13 +150,17 @@ function RunList({ batches, loaded, onOpen }: { batches: Batch[]; loaded: boolea
       {batches.map(b => (
         <button key={b.tag} className={s.card} onClick={() => onOpen(b.tag)}>
           <div className={s.cardHead}>
-            <b>{short(b.model)}</b>
+            <b>{agentLabel(b.agent)}</b><small className={s.cardModel}>{short(b.model)}</small>
             <span className={s.grow} />
             <small>{day(b.created_at)}</small>
           </div>
           <div className={s.score}>
             <span className={s.big}>{b.n ? pct(b.tgc) : "—"}</span>
-            <small>TGC · SGC {b.n ? pct(b.sgc) : "—"}{b.run_errors > 0 && <em className={s.warn}> · {b.run_errors} 题出错</em>}</small>
+            <small>TGC · {passedOf(b)}/{b.n} 题</small>
+          </div>
+          <div className={s.score2}>
+            SGC <b>{b.n ? pct(b.sgc) : "—"}</b> · {scenarios(b).ok}/{scenarios(b).n} 场景
+            {b.run_errors > 0 && <em className={s.warn}> · {b.run_errors} 题出错</em>}
           </div>
           {b.status === "done" ? <span className={s.meter}><i style={{ width: `${b.tgc * 100}%` }} /></span> : (
             <span className={s.progress}>
@@ -155,7 +168,7 @@ function RunList({ batches, loaded, onOpen }: { batches: Batch[]; loaded: boolea
               <small>{b.status === "running" ? <><i className={s.spin} />进行中</> : "已中断"} {b.n}/{b.total}</small>
             </span>
           )}
-          <div className={s.cardFoot}>{setup(b)}</div>
+          <div className={s.cardFoot}>{splitName(b)} · {b.sample ? `抽样 ${b.total} 题` : `全部 ${b.total} 题`}</div>
         </button>
       ))}
     </div>
@@ -170,6 +183,7 @@ function RunDetail({ run, cmp, batches, byId, onCompare }: {
   run: Batch; cmp?: Batch; batches: Batch[]; byId: Map<string, TaskRow>; onCompare: (tag: string) => void;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
+  const [level, setLevel] = useState<string | null>(null);   // 点难度只看这一档
   useEffect(() => setFilter("all"), [cmp?.tag]);
 
   // 能对比的：和这条记录有共同题目的其他记录，共同题多的在前
@@ -192,6 +206,7 @@ function RunDetail({ run, cmp, batches, byId, onCompare }: {
 
   const rows = ids.filter(id => {
     const a = run.tasks[id], b = cmp?.tasks[id];
+    if (level && String(byId.get(id)?.difficulty) !== level) return false;
     if (filter === "pass") return a.passed;
     if (filter === "fail") return !a.passed;
     if (filter === "better") return !!b && a.passed && !b.passed;
@@ -208,7 +223,7 @@ function RunDetail({ run, cmp, batches, byId, onCompare }: {
     <>
       <section className={s.head}>
         <div>
-          <h1>{short(run.model)}</h1>
+          <h1>{agentLabel(run.agent)} <small className={s.h1Model}>{short(run.model)}</small></h1>
           <p className={s.sub}>{setup(run)} · {day(run.created_at)}{run.status === "running" && <> · 进行中 {run.n}/{run.total}</>}
             {run.status === "stopped" && <> · 已中断 {run.n}/{run.total}</>}<code>{run.tag}</code></p>
         </div>
@@ -217,27 +232,28 @@ function RunDetail({ run, cmp, batches, byId, onCompare }: {
           <select value={cmp?.tag ?? ""} onChange={e => onCompare(e.target.value)}>
             <option value="">不对比</option>
             {peers.map(({ b }) => (
-              <option key={b.tag} value={b.tag}>{short(b.model)} · {setup(b)} · {pct(b.tgc)} · {day(b.created_at)}</option>
+              <option key={b.tag} value={b.tag}>{setup(b)} · {short(b.model)} · {pct(b.tgc)} · {day(b.created_at)}</option>
             ))}
           </select>
         </label>
       </section>
 
       <section className={s.stats}>
-        <Stat k="TGC" v={<>{pct(run.tgc)}<small> {passed}/{ids.length}</small></>} />
-        <Stat k="SGC" v={pct(run.sgc)} />
+        <Stat k="TGC" v={<>{pct(run.tgc)}<small> {passed}/{ids.length} 题</small></>} />
+        <Stat k="SGC" v={<>{pct(run.sgc)}<small> {scenarios(run).ok}/{scenarios(run).n} 场景</small></>} />
         <Stat k="测试通过率" v={pct(run.check_rate)} />
         <Stat k="交卷率" v={pct(run.completed_rate)} />
         <Stat k="平均步数" v={run.avg_steps} />
         <Stat k="平均输入 token" v={kt(run.avg_prompt)} />
         <Stat k="平均耗时" v={<>{run.avg_seconds}<small> s</small></>} />
         {run.cost != null && run.cost > 0 && <Stat k="费用" v={`$${run.cost.toFixed(2)}`} />}
-        {diffs.map(([d, b]) => <Stat key={d} k={`难度 ${d}`} v={<>{pct(b.tgc)}<small> {b.n} 题</small></>} />)}
+        {diffs.map(([d, b]) => <Stat key={d} k={`难度 ${d}`} v={<>{pct(b.tgc)}<small> {b.n} 题</small></>}
+          on={level === d} onClick={() => setLevel(l => (l === d ? null : d))} />)}
       </section>
 
       {cmp && diff && (
         <section className={s.diff}>
-          <span>对比 <b>{short(cmp.model)}</b> <small>{setup(cmp)}</small></span>
+          <span>对比 <b>{agentLabel(cmp.agent)}</b> <small>{short(cmp.model)} · {setup(cmp)}</small></span>
           <span className={s.diffNums}>
             共同 {diff.both} 题 · TGC {pct(diff.theirs / (diff.both || 1))} → <b>{pct(diff.mine / (diff.both || 1))}</b>
             <span className={s.better}>多对 {diff.better}</span>
@@ -256,7 +272,7 @@ function RunDetail({ run, cmp, batches, byId, onCompare }: {
           const t = byId.get(id), a = run.tasks[id], b = cmp?.tasks[id];
           return (
             <li key={id} className={s.row}>
-              <Link className={s.item} href={`/?run=${a.run_id}`}>
+              <Link className={s.item} href={`/eval?run=${a.run_id}`}>
                 <Verdict r={a} />
                 <span className={s.itemText}>
                   <span className={s.promptText}>{t?.instruction ?? id}</span>
@@ -270,7 +286,7 @@ function RunDetail({ run, cmp, batches, byId, onCompare }: {
                 </span>
                 <Icon name="arrow" size={13} className={s.chev} />
               </Link>
-              {cmp && (b ? <Link className={s.cmpLink} href={`/?run=${b.run_id}`}><Verdict r={b} dim /></Link>
+              {cmp && (b ? <Link className={s.cmpLink} href={`/eval?run=${b.run_id}`}><Verdict r={b} dim /></Link>
                 : <span className={s.cmpLink}><Verdict dim /></span>)}
             </li>
           );
@@ -285,15 +301,22 @@ function RunDetail({ run, cmp, batches, byId, onCompare }: {
 
 function NewBatch({ counts, picker, onStart, onCancel }: {
   counts: Record<Split, number>; picker: ReactNode;
-  onStart: (b: { split: Split; sample: number }) => Promise<void>; onCancel: () => void;
+  onStart: (b: { split: Split; sample: number; agent: string }) => Promise<void>; onCancel: () => void;
 }) {
   const [split, setSplit] = useState<Split>("dev");
+  const [agent, setAgent] = useState<string>(AGENTS[0]);
   const [size, setSize] = useState("15");
   const [busy, setBusy] = useState(false);
   const sizes: [string, string][] = [["15", "15 题"], ["30", "30 题"], ["0", `全部 ${counts[split] ?? 0} 题`]];
   return (
     <section className={s.newBox}>
       <div className={s.newRow}><span>模型</span>{picker}</div>
+      <div className={s.newRow}>
+        <span>Agent</span>
+        <div className={s.seg}>
+          {AGENTS.map(k => <button key={k} className={agent === k ? s.segOn : ""} onClick={() => setAgent(k)}>{AGENT_LABEL[k]}</button>)}
+        </div>
+      </div>
       <div className={s.newRow}>
         <span>划分</span>
         <div className={s.seg}>
@@ -311,7 +334,7 @@ function NewBatch({ counts, picker, onStart, onCancel }: {
         <button className={s.ghostBtn} onClick={onCancel}>取消</button>
         <button className={s.newBtn} disabled={busy} onClick={async () => {
           setBusy(true);
-          await onStart({ split, sample: Number(size) });
+          await onStart({ split, sample: Number(size), agent });
           setBusy(false);
         }}>{busy ? "开始中…" : "开始"}</button>
       </div>
@@ -319,7 +342,8 @@ function NewBatch({ counts, picker, onStart, onCancel }: {
   );
 }
 
-function Stat({ k, v }: { k: string; v: ReactNode }) {
+function Stat({ k, v, on, onClick }: { k: string; v: ReactNode; on?: boolean; onClick?: () => void }) {
+  if (onClick) return <button className={`${s.stat} ${s.statBtn} ${on ? s.statOn : ""}`} onClick={onClick}><small>{k}</small><b>{v}</b></button>;
   return <div className={s.stat}><small>{k}</small><b>{v}</b></div>;
 }
 

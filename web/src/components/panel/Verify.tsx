@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { Check } from "@/lib/api";
+import type { Check, TableChange } from "@/lib/api";
 import { items, normName, originalAnswer, parseAssert, type Parsed } from "@/lib/verify";
 import Icon from "../ui/Icon";
 import s from "./Verify.module.css";
@@ -55,7 +55,43 @@ function Diff({ p }: { p: Parsed }) {
   );
 }
 
-function Test({ c, answer, expected, flip }: { c: Check; answer?: string; expected?: unknown; flip?: boolean }) {
+/** 通过的测试没有输出，拿这一轮的数据改动当依据：测试里提到哪张表（venmo.TransactionLike，或 "transaction likes" 这样的说法），就列出那张表改了什么 */
+const words = (model: string) => model.split(".").pop()!.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const pattern = (model: string) => new RegExp(`\\b(${esc(model)}|${esc(words(model))}(s|es)?)\\b(?![._a-z])`, "gi");
+/** 长的表名先匹配并从文本里拿掉，"transaction likes" 就不会再算成 Transaction */
+const mentioned = (name: string, changes: TableChange[]) => {
+  let text = name.replace(/\s+/g, " ");
+  return [...changes].sort((a, b) => words(b.model).length - words(a.model).length).filter(t => {
+    const re = pattern(t.model);
+    if (!re.test(text)) return false;
+    text = text.replace(pattern(t.model), " ");
+    return true;
+  });
+};
+function Evidence({ c, changes }: { c: Check; changes: TableChange[] }) {
+  const hit = mentioned(c.name, changes);
+  if (!hit.length) return null;
+  return (
+    <div className={s.diff}>
+      {hit.map(t => {
+        const fields = [...new Set(t.updated.flatMap(u => u.fields))];
+        return (
+          <div key={t.model} className={s.ev}>
+            <span className={s.chips}>
+              <code className={s.plain}>{t.model}</code>
+              {t.counts.added > 0 && <code className={s.ok}>+{t.counts.added} 行 · id {t.added.slice(0, 8).map(r => String(r.id)).join(", ")}{t.added.length > 8 ? " …" : ""}</code>}
+              {t.counts.updated > 0 && <code className={s.plain}>改 {t.counts.updated} 行 · {fields.join(", ")}</code>}
+              {t.counts.removed > 0 && <code className={s.add}>-{t.counts.removed} 行</code>}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Test({ c, answer, expected, flip, changes }: { c: Check; answer?: string; expected?: unknown; flip?: boolean; changes?: TableChange[] }) {
   const [raw, setRaw] = useState(false);
   const kind = kindOf(c.name);
   const p = c.passed ? null : parseAssert(c.detail, flip);
@@ -74,6 +110,7 @@ function Test({ c, answer, expected, flip }: { c: Check; answer?: string; expect
         </div>
       )}
       {p && !(showAnswer && p.kind === "eq" && !p.extra) && <Diff p={p} />}
+      {c.passed && !showAnswer && changes && <Evidence c={c} changes={changes} />}
       {!c.passed && c.detail && (
         <>
           <button className={s.rawBtn} onClick={() => setRaw(v => !v)}>{raw ? "收起原始输出" : "原始输出"}</button>
@@ -84,8 +121,8 @@ function Test({ c, answer, expected, flip }: { c: Check; answer?: string; expect
   );
 }
 
-export default function Verify({ checks, answer, expected, expectedFirst }: {
-  checks: Check[]; answer?: string; expected?: unknown;
+export default function Verify({ checks, changes, answer, expected, expectedFirst }: {
+  checks: Check[]; changes?: TableChange[]; answer?: string; expected?: unknown;
   expectedFirst?: string[];   // 断言左边是应为的那些测试（后端读 evaluation.py）
 }) {
   const [more, setMore] = useState(false);
@@ -115,7 +152,7 @@ export default function Verify({ checks, answer, expected, expectedFirst }: {
           </button>
           {more && (
             <ol className={s.list}>
-              {good.map((c, i) => <Test key={i} c={c} answer={answer} expected={expected} flip={flip(c)} />)}
+              {good.map((c, i) => <Test key={i} c={c} answer={answer} expected={expected} flip={flip(c)} changes={changes} />)}
             </ol>
           )}
         </>

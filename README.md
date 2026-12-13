@@ -23,7 +23,7 @@
 ## 做了什么
 
 - **执行 Agent**：写代码办一件事的 agent，以 AppWorld 官方实验里的 ReAct Code Agent 为底，提示词由官方 `react_code_agent/instructions.txt` 改出来，先说明怎么用 `apis.api_docs` 查应用和 API，再给一整道示范题的完整对话，最后是通用、应用、代码和结束四类注意事项和真正的题目；模型每一步回一段话和一个 `python` 代码块，只执行第一个代码块，代码在环境服务的 IPython 里执行，变量在多次执行之间保留，输出原样包成 `Output:` 消息回给模型，最多 50 步，temperature 为 0、seed 为 100。和官方唯一的区别是怎么结束：它不调用 `apis.supervisor.complete_task()`，而是在一条不带代码的回复里给出 `<output>` 和 `<message>`，前者是给评测的答案，不需要答案就空着，后者是给人看的一句话；第一次给出答复时先反思一次，把题目和这件事开始以来改过的数据摆给它看，确认无误后再答一遍，否则接着写代码改。
-- **评测适配器**：执行 Agent 不知道 AppWorld 的"当前任务"和交卷约定，评测时由我们把它的 `<output>` 写进 supervisor 库里当前任务那一行，写法和官方 `complete_task` 一字不差，再调用官方判分；官方判分只从这一行读答案，所以分数和模型自己交卷一样。镜像为此加了 `/oa/submit`。照搬的官方 ReAct 也保留着，用 `--agent react` 跑，作为同一批题上的基线。
+- **评测适配器**：执行 Agent 不知道 AppWorld 的"当前任务"和交卷约定，评测时由我们把它的 `<output>` 写进 supervisor 库里当前任务那一行，写法和官方 `complete_task` 一字不差，再调用官方判分；官方判分只从这一行读答案，所以分数和模型自己交卷一样。镜像为此加了 `/oa/submit`。照搬的官方 ReAct 也保留着，用 `--agent official` 跑，作为同一批题上的基线。
 - **调度 Agent**：对话页里和用户说话的 agent，自己不碰应用，需要查或改数据时把事情写成一个或几个 `<task>`，按顺序交给执行 Agent，每个任务一个干净的上下文，拿回每个任务的 `<output>` 和 `<message>` 后再回复用户；打招呼、问前文这类话直接回复。它的上下文只有和用户的对话和任务结果，不含执行 Agent 写的代码，所以多轮对话不会越聊越长；任务要写得自成一体，名字、id、金额都写进去，因为执行 Agent 看不到对话。评测不经过它，题面本身就是一个完整的任务，直接交给执行 Agent。
 - **沙盒**：环境服务跑在自己构建的镜像里，以非 root 用户运行，根文件系统只读，只挂载只读的题目数据，只接入出不了网的内部网络，CPU、内存和进程数都有上限，一个容器同一时间只跑一道题，评测并发靠多副本，agent 服务用 Docker 的 DNS 把服务名展开成每个副本的地址后按借出和归还的方式调度。
 - **改动查询**：镜像在官方环境服务之外加了一个只读接口 `/oa/changes`，用官方判分时同一套比较方法列出这道题开始以来每张表新增、修改和删除了哪些行，不改库，也不影响判分。
@@ -87,16 +87,16 @@ Agent 和沙盒之间只通过 `callTool(name, args)` 交互，所以 Agent 不�
 
 ## 可观测
 
-在 `.env` 里设置 `COMPOSE_PROFILES=obs` 会同时启动 Langfuse（http://localhost:3100），每道题都会记成一条 trace，每次模型调用、每次代码执行、token 和耗时都可以逐层展开查看，判分结果也会作为分数挂在 trace 上。
+`.env.example` 里默认 `COMPOSE_PROFILES=obs`，所以 `docker compose up` 会同时启动 Langfuse（http://localhost:3100，默认账号 `admin@oa-pi.local`，密码 `oa-pi-local`，项目 `oa-pi`），不用另外配 key。每次运行记成一条 trace，每次模型调用、每次代码执行、token 和耗时都可以逐层展开查看，判分结果也会作为分数挂在 trace 上；一段对话是一个 session。网页右侧面板顶上的 Langfuse 链接直接打开当前这段对话或这次运行。不想要可观测就把 `COMPOSE_PROFILES` 留空，少起 5 个容器。
 
 ![Langfuse](docs/images/langfuse.webp)
 
 ## 快速开始
 
 ```bash
-cp .env.example .env                 # 填一个模型的 key
-make appworld-data                   # 安装 AppWorld 并下载数据到 data/external/appworld（需要 uv）
-docker compose up -d --build         # http://localhost:3000
+cp .env.example .env                 # 填一个模型：LLM_API_KEY / LLM_BASE_URL / LLM_MODEL，或 DEEPSEEK_API_KEY
+make appworld-data                   # 安装 AppWorld 并下载数据到 data/external/appworld（需要 uv 和 Python 3.11）
+docker compose up -d --build         # 对话和评测 http://localhost:3000，Langfuse http://localhost:3100
 ```
 
 `make dev` 以开发模式启动并挂载源码热重载，`make down` 停止所有服务。在宿主机上调试时可以用 `make appworld-local` 在本机起四个环境服务，再用 `make groundtruth` 不调模型地跑一遍标准解法，确认整条链路是通的。
@@ -104,29 +104,42 @@ docker compose up -d --build         # http://localhost:3000
 ## 评测
 
 ```bash
-docker compose exec agent node dist/cli/eval.js --split dev --sample 15                  # 执行 Agent；不给 --sample 跑整个划分
-docker compose exec agent node dist/cli/eval.js --split dev --sample 15 --agent react    # 官方 ReAct 基线，同一批题
+docker compose exec agent node dist/cli/eval.js --split dev --sample 15                     # 默认 react+reflect；不给 --sample 跑整个划分
+docker compose exec agent node dist/cli/eval.js --split dev --sample 15 --agent official    # 换一个变体，同一批题上对比
 ```
 
-抽样时同一个场景的三个变体会一起进或一起出，同样的数量每次抽到的是同一批题。网页上的评测页也可以发起一批评测，查看按难度汇总的 TGC 和 SGC，对比两个批次，并点进每道题回放执行过程。
+执行 Agent 有几个变体，在 `agent/src/harness/agents/index.ts` 里登记，每个变体比上一个多一项能力，同一批题上逐个跑就是消融：
+
+| 变体 | 内容 |
+|---|---|
+| `official` | AppWorld 官方 ReAct Code Agent 原样，官方提示词，在代码里调 `complete_task` 交卷 |
+| `react` | 提示词只改结束方式，回复 `<output>`/`<message>`，经评测适配器交卷 |
+| `react+reflect` | 在 `react` 上加一次反思，答复前对照题目和这件事改过的数据检查一遍（默认） |
+
+抽样时同一个场景的三个变体会一起进或一起出，同样的数量每次抽到的是同一批题。网页评测页的"批量"里也可以选模型和变体发起一批评测，查看按难度汇总的 TGC（单元测试全过的题占多少）和 SGC（一个场景的几道变体题都过的场景占多少），对比两个批次，并点进每道题回放执行过程。
 
 ## 代码
 
 ```
 agent/src/
-  agents/      三个 agent 每一步之后做什么：官方 ReAct（react）、执行 agent（data）、调度 agent（orchestrator）
-  harness/     agent 循环（loop）、消息转换（messages）、模型调用和重试（model）、单题运行和批量评测
+  harness/
+    loop.ts        通用循环：模型每回一步交给 agent 的 act 决定接下来做什么
+    agents/        index.ts 变体登记表；shared.ts 官方的模板渲染和取代码块
+      official/    官方 ReAct 原样（基线）
+      react/       执行 agent：结束方式（finish）、反思（reflect）
+      orchestrator/ 调度 agent：对话、派发任务
+    run.ts / batch.ts  单题运行（评测和对话）、批量评测；messages / model 是消息转换和模型调用
   sandbox/     AppWorld 客户端、环境服务池、题库、一道题的 episode
   store/       Postgres / Redis
   obs/         OpenTelemetry trace
   api/         HTTP 接口
   cli/         评测和标准解法校验命令
-agent/prompts/  执行 agent 的提示词；appworld/ 下是官方提示词原文、应用说明和 Apache-2.0 许可
+agent/prompts/  react.txt 是执行 agent 的提示词；appworld/ 下是官方提示词原文、应用说明和 Apache-2.0 许可
 appworld/      环境服务镜像，以及改动查询、对话换任务、评测代交三个接口
 web/src/components/
-  chat/        对话页：回复、执行过程、输入框、选题、完整上下文
+  chat/        对话页（/）和评测页单题（/eval）共用的界面：回复、执行过程、输入框、题目一览、完整上下文
   panel/       右侧面板：题目、数据、改动、结果
-  eval/        评测页
+  eval/        评测页的批量评测（/eval/batch）
   ui/          侧栏、抽屉、图标等通用组件
 docs/          架构、计划和 457 个 API 的中文一览（appworld-apis.md）
 ```

@@ -1,9 +1,11 @@
 /** 三个 agent 的部件（agents/*.ts）、模型调用的细节（model.ts），以及用假模型驱动真实 pi Agent 跑一段。 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extractCode, outputMessage, promptMessages, proseOf, reactAct, textToMessages } from "../src/agents/react.js";
-import { DATA_TEMPLATE, answerValue, changesBrief, changesSince, dataAct, parseFinal, type Final } from "../src/agents/data.js";
-import { orchestratorAct, resultMessage, tasksOf } from "../src/agents/orchestrator.js";
+import { extractCode, outputMessage, proseOf, textToMessages } from "../src/harness/agents/shared.js";
+import { officialAct as reactAct, officialMessages } from "../src/harness/agents/official/index.js";
+import { answerValue, changesBrief, changesSince, reactAct as dataAct, reactMessages, parseFinal, type Final } from "../src/harness/agents/react/index.js";
+import { orchestratorAct, resultMessage, tasksOf } from "../src/harness/agents/orchestrator/index.js";
+import { AGENT_NAMES, DEFAULT_AGENT } from "../src/harness/agents/index.js";
 import { modelStream, thinkingOff } from "../src/harness/model.js";
 import { piRunner, type CallTool } from "../src/harness/loop.js";
 import { fakeRegistry, MODEL } from "./fakes.js";
@@ -12,7 +14,7 @@ const BRIEF = { task_id: "t_1", instruction: "x", datetime: "2023-05-18T12:00:00
   supervisor: { first_name: "Joyce", last_name: "Weav", email: "joyce@example.com", phone_number: "3155673041" } };
 
 test("官方模板：按 USER / ASSISTANT 切成消息，示范题在前，最后一条是题目", () => {
-  const msgs = promptMessages(BRIEF, "How many songs?");
+  const msgs = officialMessages(BRIEF, "How many songs?");
   assert.equal(msgs.length, 23);
   assert.deepEqual(msgs.slice(0, 3).map((m) => m.role), ["user", "assistant", "user"]);
   assert.ok(msgs[0].content.startsWith("I am your supervisor") && msgs[0].content.includes("My name is: Joyce Weav. My personal email is joyce@example.com"));
@@ -114,9 +116,14 @@ test("执行结果带 terminate（代码里交了卷）：执行完就结束，�
   assert.equal(r.answer, "```python\napis.supervisor.complete_task()\n```");     // 最后一条回复的原文，怎么解读由 agent 决定
 });
 
+test("变体注册表：official / react / react+reflect，默认 react+reflect", () => {
+  assert.deepEqual(AGENT_NAMES, ["official", "react", "react+reflect"]);
+  assert.equal(DEFAULT_AGENT, "react+reflect");
+});
+
 test("执行 agent 的提示词：官方模板只改了结束方式，示范题以 <output>/<message> 结尾", () => {
-  const msgs = promptMessages(BRIEF, "How many songs?", DATA_TEMPLATE);
-  const official = promptMessages(BRIEF, "How many songs?");
+  const msgs = reactMessages(BRIEF, "How many songs?");
+  const official = officialMessages(BRIEF, "How many songs?");
   assert.equal(msgs.length, official.length - 1);                    // 少了交卷后的 "Marked the active task complete."
   assert.ok(msgs.slice(0, 19).every((m, i) => m.content === official[i].content));   // 前面的说明和示范一字不差
   assert.ok(msgs[19].content.includes("<output>23</output>") && !msgs.some((m) => m.content.includes("complete_task")));

@@ -8,9 +8,9 @@
  *           执行 agent 看不到对话，任务要写得自成一体（名字、id、日期、金额都写进去）。
  * 评测不经过它：基准的题面本身就是一个完整的任务，直接交给执行 agent。
  */
-import type { TaskBrief } from "../sandbox/appworld/client.js";
-import type { ActFn } from "../harness/loop.js";
-import type { Final } from "./data.js";
+import type { TaskBrief } from "../../../sandbox/appworld/client.js";
+import type { ActFn } from "../../loop.js";
+import type { Final } from "../react/index.js";
 
 export function orchestratorPrompt(brief: TaskBrief): string {
   const s = brief.supervisor;
@@ -36,6 +36,7 @@ Reply to the user directly, without any <task>, when no app work is needed: gree
 
 When you reply to the user:
 - Use the user's language. Be brief.
+- Speak as the one who does the work: never mention the data agent, tasks or results to the user.
 - Be honest: say only what the results show. If a task could not be done, say so and why; never claim it was done.
 - Use Markdown; a table for several records.`;
 }

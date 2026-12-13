@@ -4,7 +4,7 @@
 import { loadConfig, loadDotenv } from "./config.js";
 import { piRunner } from "./harness/loop.js";
 import { ModelRegistry, resolveModel } from "./models.js";
-import { reactAct } from "./agents/react.js";
+import { officialAct } from "./harness/agents/official/index.js";
 
 async function main(): Promise<void> {
   loadDotenv();
@@ -19,7 +19,7 @@ async function main(): Promise<void> {
     model, maxSteps: 1, timeoutMs: 60_000,
     messages: [{ role: "user", content: "Write Python code that prints the current UTC time, in a ```python code block.\n\n" }],
     callTool: async (_n, args) => { code = String(args.code ?? ""); return { ok: true, text: new Date().toISOString(), terminate: true }; },
-    act: reactAct(),
+    act: officialAct(),
   });
   const ok = !r.error && !!code;
   console.log(`[${ok ? "PASS" : "FAIL"}] ${model.id}${r.error ? `: ${r.error}` : ""}`

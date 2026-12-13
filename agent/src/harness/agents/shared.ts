@@ -1,33 +1,22 @@
 /**
- * 代码 agent：照搬 AppWorld 官方的 ReAct Code Agent（experiments/code/simplified/react_code_agent.py）。
- *
- *   提示词  prompts/appworld/react_code_agent.txt，官方 experiments/prompts/react_code_agent/instructions.txt 原文，
- *           没有 system prompt，整段按 "USER:" / "ASSISTANT:" 切成多条消息：开头的说明、一整道示范题、注意事项，
- *           最后一条是真正的题目。
- *   应用说明 prompts/appworld/app_descriptions.json，官方 task.app_descriptions 按 json.dumps(indent=1) 生成的原文。
- *   一步    模型回一段话，里面一个 ```python 代码块；只执行第一个代码块（ignore_multiple_calls），后面的文字丢掉；
- *           输出原样包成 "Output:\n```\n...```" 作为下一条用户消息。不截断，不折叠。
- *   结束    交卷（task_completed）或 50 步。
- *
- * 评测时作为基线（--agent react），和我们的执行 agent（agents/data.ts）在同一批题上对比。模板渲染、取代码块这些工具函数两边共用。
- *
- * 来源：github.com/StonyBrookNLP/appworld @ 42b5bcf，Apache-2.0（prompts/appworld/LICENSE）。
+ * 各个 agent 共用的部件，全部照搬 AppWorld 官方实现（github.com/StonyBrookNLP/appworld @ 42b5bcf，Apache-2.0）：
+ *   renderPrompt / textToMessages  官方用 Jinja 渲染模板，再按 "USER:" / "ASSISTANT:" 切成多条消息，没有 system prompt
+ *   extractCode                    只取第一个 ```python 代码块（ignore_multiple_calls），没闭合就补上 ```
+ *   outputMessage                  执行输出包成 "Output:\n```\n...```" 作为下一条用户消息，不截断、不折叠
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { TaskBrief } from "../sandbox/appworld/client.js";
-import type { ActFn } from "../harness/loop.js";
+import type { TaskBrief } from "../../sandbox/appworld/client.js";
 
-/** src/ 和编译后的 dist/ 都在 agent/ 下一层 */
-export const PROMPTS = fileURLToPath(new URL("../../prompts/", import.meta.url));
-const DIR = `${PROMPTS}appworld/`;
-const TEMPLATE = readFileSync(`${DIR}react_code_agent.txt`, "utf-8").trimStart();
-const APP_DESCRIPTIONS = readFileSync(`${DIR}app_descriptions.json`, "utf-8");
+/** agent/prompts/：src/harness/agents/ 和编译后的 dist/harness/agents/ 都在 agent/ 下三层 */
+export const PROMPTS = fileURLToPath(new URL("../../../prompts/", import.meta.url));
+export const readPrompt = (name: string) => readFileSync(`${PROMPTS}${name}`, "utf-8").trimStart();
+const APP_DESCRIPTIONS = readFileSync(`${PROMPTS}appworld/app_descriptions.json`, "utf-8");
 
 export interface PromptMessage { role: "user" | "assistant"; content: string }
 
 /** 官方用 Jinja 渲染，模板里只有 {{ main_user.x }}、{{ app_descriptions }}、{{ instruction }} 三种变量 */
-export function renderPrompt(brief: TaskBrief, instruction: string, template = TEMPLATE): string {
+export function renderPrompt(brief: TaskBrief, instruction: string, template: string): string {
   const vars: Record<string, string> = {
     "main_user.first_name": brief.supervisor.first_name, "main_user.last_name": brief.supervisor.last_name,
     "main_user.email": brief.supervisor.email, "main_user.phone_number": brief.supervisor.phone_number,
@@ -56,7 +45,7 @@ export function textToMessages(text: string): PromptMessage[] {
 }
 
 /** 全部提示词消息；最后一条是题目 */
-export const promptMessages = (brief: TaskBrief, instruction: string, template = TEMPLATE) =>
+export const promptMessages = (brief: TaskBrief, instruction: string, template: string) =>
   textToMessages(renderPrompt(brief, instruction, template));
 
 /**
@@ -79,11 +68,3 @@ export function outputMessage(output: string): string {
 /** 回复里代码块之前的那段话（前端和记录里当作“模型说的话”） */
 export const proseOf = (text: string) => text.replace(/```python\n[\s\S]*?(```|$)/g, "").trim();
 
-/**
- * 官方 agent 的一步：取第一个代码块执行（没有代码也执行空字符串），输出作为下一条消息；交卷（terminate）就结束。
- */
-export const reactAct = (): ActFn => async (reply, { call }) => {
-  const { code, content } = extractCode(reply);
-  const r = await call("execute", { code });
-  return { content: `${content}\n\n`, ...(r.terminate ? { done: true } : { next: outputMessage(r.text) }) };
-};

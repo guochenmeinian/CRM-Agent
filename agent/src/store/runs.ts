@@ -7,7 +7,7 @@
 import { stamp, type Db } from "./db.js";
 
 export const SUMMARY_KEYS = ["run_id", "task_id", "scenario", "split", "difficulty", "model", "passed", "completed",
-  "checks_passed", "checks_total", "tool_calls", "tool_errors", "steps", "ms", "tokens", "cost", "error", "tag", "created_at", "free", "instruction", "thread", "parent", "agent"] as const;
+  "checks_passed", "checks_total", "tool_calls", "tool_errors", "steps", "ms", "tokens", "cost", "error", "tag", "created_at", "free", "instruction", "thread", "parent", "agent", "executor", "trace_id"] as const;
 export const HEX_ID = /^[0-9a-f]{32}$/;
 
 export type RunRecord = Record<string, any> & { run_id: string; task_id: string };

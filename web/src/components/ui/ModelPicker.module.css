@@ -16,3 +16,7 @@
 .up { top: auto; bottom: calc(100% + 8px); transform-origin: bottom right; animation-name: popUp; }
 @keyframes popUp { from { opacity: 0; transform: translateY(4px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
+/* 变体选择：窄菜单 */
+.stacked { left: auto; right: 0; width: 200px; z-index: 30; }
+.stacked button { grid-template-columns: 1fr 16px; }
+.stacked button .check { grid-column: 2; }

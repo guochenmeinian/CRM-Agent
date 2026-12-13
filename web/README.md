@@ -1,4 +1,4 @@
-# oa-gym-pi 前端
+# oa-pi 前端
 
 Next.js，两个页面：
 

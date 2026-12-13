@@ -10,11 +10,12 @@
  *   GET  /api/v1/batches                    评测批次（每个 tag 一份报告，含逐题结果和进度）+ 题库概况
  *   POST /api/v1/batches                    {model?, split?, sample?} 在后台开一批评测（和 npm run eval 同一套），返回 tag
  *   GET  /api/v1/tasks/:id/seed             这道题在底库上放的场景数据（按表）
- *   POST /api/v1/runs/stream                {task_id, model?, tag?, instruction?} → SSE（instruction 和原题不同 = 自由提问，不判分）：status / step_* / tool_* / verify / result
+ *   POST /api/v1/runs/stream                {task_id, model?, tag?, instruction?, agent?} → SSE（instruction 和原题不同 = 自由提问，不判分）：status / step_* / tool_* / verify / result
  *   GET  /api/v1/runs?task_id=&tag=         运行记录摘要
  *   GET  /api/v1/runs/:run_id               一次运行的完整轨迹
  */
 import { AppWorldDb } from "../sandbox/appworld/db.js";
+import { AGENT_NAMES, DEFAULT_AGENT, isAgent } from "../harness/agents/index.js";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import { langfuseProject } from "../obs/trace.js";
@@ -59,7 +60,7 @@ async function batches(db: Db) {
     const avg = (k: string) => Math.round((rows.reduce((a, x) => a + (Number(x[k]) || 0), 0) / n) * 10) / 10;
     const all = r.summary?.overall ?? {};
     out.push({
-      tag: r.tag, model: r.model, split: r.split, sample: r.sample ?? null, created_at: r.created_at, n: rows.length,
+      tag: r.tag, model: r.model, agent: r.agent ?? null, split: r.split, sample: r.sample ?? null, created_at: r.created_at, n: rows.length,
       tgc: all.tgc ?? 0, sgc: all.sgc ?? 0, check_rate: all.check_rate ?? 0, completed_rate: all.completed_rate ?? 0,
       by_difficulty: Object.fromEntries(Object.entries(r.summary?.by_difficulty ?? {}).map(([d, b]: [string, any]) => [d, { n: b.n, tgc: b.tgc }])),
       avg_steps: avg("steps"), avg_seconds: Math.round(avg("ms") / 100) / 10,
@@ -132,7 +133,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   /** Langfuse 会话页的前缀：网页拼上会话 id 就是这个会话的追踪。没开追踪返回 null */
   app.get(`${API}/obs`, async () => {
     const pid = config.langfuse && config.langfuseUi ? await langfuseProject() : null;
-    return ok({ sessions: pid ? `${config.langfuseUi.replace(/\/$/, "")}/project/${pid}/sessions/` : null });
+    const project = pid ? `${config.langfuseUi.replace(/\/$/, "")}/project/${pid}` : null;
+    // 一次运行的 trace：project/traces/<trace_id>；一段对话：project/sessions/chat:<第一轮 run_id>
+    return ok({ sessions: project ? `${project}/sessions/` : null, project });
   });
 
   app.get(`${API}/env/status`, async () => ok(await pool.status()));
@@ -188,11 +191,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   // 网页上开一批评测：后台跑，进度看 GET /batches
   const live = new Set<string>();
-  app.post<{ Body: { model?: string; split?: string; sample?: number } }>(`${API}/batches`, async (req) => {
+  app.post<{ Body: { model?: string; split?: string; sample?: number; agent?: string } }>(`${API}/batches`, async (req) => {
     const b = req.body ?? {};
     const split = b.split ?? "dev";
     if (!isSplit(split)) throw new HttpError(400, `split 只能是 ${SPLITS.join(" / ")}`);
-    const opts = { model: model(b.model), split, sample: Math.max(0, Number(b.sample) || 0), limit: 0, concurrency: pool.size };
+    const agent = b.agent ?? DEFAULT_AGENT;
+    if (!isAgent(agent)) throw new HttpError(400, `agent 只能是 ${AGENT_NAMES.join(" / ")}`);
+    const opts = { model: model(b.model), split, sample: Math.max(0, Number(b.sample) || 0), limit: 0, concurrency: pool.size, agent };
     // 网页开的批次 tag 带上时间，不覆盖之前同样配置的那批
     const tag = `${batchTag(opts)}_${new Date().toISOString().slice(5, 16).replace(/[-T:]/g, "")}`;
     if (live.has(tag)) throw new HttpError(409, "这批已经在跑了");
@@ -203,8 +208,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   // parent：接着这次运行往下说（多轮），世界和题号跟着 parent
-  app.post<{ Body: { task_id?: string; model?: string; tag?: string; instruction?: string; parent?: string } }>(`${API}/runs/stream`, async (req, reply) => {
+  app.post<{ Body: { task_id?: string; model?: string; tag?: string; instruction?: string; parent?: string; agent?: string } }>(`${API}/runs/stream`, async (req, reply) => {
     const b = req.body ?? {};
+    if (b.agent && !isAgent(b.agent)) throw new HttpError(400, `agent 只能是 ${AGENT_NAMES.join(" / ")}`);
     const parent = b.parent ? await runs.get(b.parent) : null;
     if (b.parent && !parent) throw new HttpError(404, "run not found");
     if (parent && !b.instruction?.trim()) throw new HttpError(400, "跟进要写指令");
@@ -212,7 +218,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const m = model(b.model);
     const out = sse(reply);
     void runTask({ config, pool, runner: deps.runner, store: runs }, t, m,
-      { emit: out.send, tag: b.tag ?? "ui", instruction: b.instruction, changes: true, ...(parent ? { parent } : {}) }).finally(out.end);
+      { emit: out.send, tag: b.tag ?? "ui", instruction: b.instruction, changes: true, ...(b.agent && isAgent(b.agent) ? { agent: b.agent } : {}), ...(parent ? { parent } : {}) }).finally(out.end);
   });
 
   app.get<{ Params: { id: string } }>(`${API}/threads/:id`, async (req) => {

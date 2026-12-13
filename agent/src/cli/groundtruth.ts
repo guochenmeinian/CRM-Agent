@@ -14,7 +14,7 @@ import { loadConfig, loadDotenv } from "../config.js";
 import { EnvPool } from "../sandbox/appworld/pool.js";
 import { AppWorldTasks, isSplit } from "../sandbox/appworld/tasks.js";
 import { AppWorldEpisode } from "../sandbox/appworld/episode.js";
-import { answerValue } from "../agents/data.js";
+import { answerValue } from "../harness/agents/react/index.js";
 
 /** 代码里的 complete_task 只记下参数，最后打印出来 */
 const CAPTURE = `_oa_done = {}

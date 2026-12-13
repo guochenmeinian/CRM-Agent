@@ -1,6 +1,6 @@
 import { Suspense } from "react";
-import Eval from "@/components/eval/Eval";
+import Chat from "@/components/chat/Chat";
 
-export default function EvalPage() {
-  return <Suspense><Eval /></Suspense>;
+export default function QuestionsPage() {
+  return <Suspense><Chat mode="question" /></Suspense>;
 }
