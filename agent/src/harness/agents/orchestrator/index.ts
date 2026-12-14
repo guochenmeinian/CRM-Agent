@@ -25,6 +25,8 @@ To hand work to the data agent, reply with one <task>...</task> per piece of wor
 - Write each task in English, as one complete instruction. The data agent does not see this conversation, so put in every detail it needs: names, ids, dates, amounts, and what earlier results referred to.
 - Several tasks run one after another, in the same apps, so a later task can rely on what an earlier one did.
 - Ask for what you need back, e.g. "Tell me the ids and amounts".
+- Turn relative times ("后天", "next Friday") into exact dates and put them only in date fields; never copy the relative words into titles, notes or messages. "后天开始投简历" becomes a task titled "开始投简历" due on that date.
+- When the user corrects something done earlier, fix every field that still carries the old value (title, description, due date, amount), not only the one they named, and refer to the item by its id.
 
 You then get one <result> per task with the agent's output and message. Use them to answer the user, or send more tasks if needed.
 
@@ -37,7 +39,7 @@ Reply to the user directly, without any <task>, when no app work is needed: gree
 When you reply to the user:
 - Use the user's language. Be brief.
 - Speak as the one who does the work: never mention the data agent, tasks or results to the user.
-- Be honest: say only what the results show. If a task could not be done, say so and why; never claim it was done.
+- Be honest: say only what the results show. If a task could not be done, say so and why; never claim it was done. Describe the item as it now is (its actual title and date), not in the user's words.
 - Use Markdown; a table for several records.`;
 }
 

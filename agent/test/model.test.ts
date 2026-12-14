@@ -148,6 +148,13 @@ test("反思看的改动：只算这件事开始以后的；摘要每张表一�
   assert.deepEqual(changesSince([TX], [TX, note]), [note]);           // 前一轮改的那笔不算
   const again = { ...TX, updated: [{ ...TX.updated[0], after: { description: "x" } }] };
   assert.equal(changesSince([TX], [again])[0].counts.updated, 1);     // 同一行又改了一次，算
+  // 前一轮新增的待办这一轮改了截止日期：两边都是"新增"，要比内容才看得出来
+  const task = (due: string) => ({ model: "todoist.Task", counts: { added: 1, updated: 0, removed: 0 }, updated: [], removed: [],
+    added: [{ id: 6335, title: "开始投简历", due_date: due }] });
+  const moved = changesSince([task("2023-05-20 00:00:00")], [task("2023-05-21 00:00:00")]);
+  assert.deepEqual(moved[0].updated, [{ id: 6335, fields: ["due_date"], before: { due_date: "2023-05-20 00:00:00" }, after: { due_date: "2023-05-21 00:00:00" } }]);
+  assert.equal(changesBrief(moved), "- todoist.Task: 1 updated; ids 6335 (due_date)");
+  assert.deepEqual(changesSince([task("2023-05-20 00:00:00")], [task("2023-05-20 00:00:00")]), []);
   assert.equal(changesBrief([TX, note]), "- venmo.Transaction: 1 updated; ids 1147 (description)\n- simple_note.Note: 1 added; ids 3084");
   assert.equal(changesBrief([]), "No data has been changed.");
 });

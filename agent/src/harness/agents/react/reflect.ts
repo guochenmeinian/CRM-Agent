@@ -17,7 +17,8 @@ export function changesBrief(changes: TableChange[]): string {
 
 /**
  * now 相对 base 多出来的改动（对话里前面几轮、前面几个任务的改动不算这件事的）。按行比：
- * 新增/删除的行看 id，修改的行看 id 和改后的值。
+ * 新增/删除的行看 id，修改的行看 id 和改后的值。前面新增的行这次又被改了，在两边都还是"新增"，
+ * 所以同一个 id 的新增行再比内容，变了就记成修改，带上改了哪些字段。
  */
 export function changesSince(base: TableChange[], now: TableChange[]): TableChange[] {
   const key = (x: unknown) => JSON.stringify(x);
@@ -29,6 +30,14 @@ export function changesSince(base: TableChange[], now: TableChange[]): TableChan
     const removed = c.removed.filter((r) => !had(b?.removed).has(key(r.id)));
     const before = new Map((b?.updated ?? []).map((u) => [u.id, key(u.after)]));
     const updated = c.updated.filter((u) => before.get(u.id) !== key(u.after));
+    const earlier = new Map((b?.added ?? []).map((r) => [key(r.id), r]));
+    for (const r of c.added) {
+      const old = earlier.get(key(r.id));
+      if (!old) continue;
+      const fields = [...new Set([...Object.keys(old), ...Object.keys(r)])].filter((f) => key(old[f]) !== key(r[f])).sort();
+      if (fields.length) updated.push({ id: r.id as number, fields,
+        before: Object.fromEntries(fields.map((f) => [f, old[f]])), after: Object.fromEntries(fields.map((f) => [f, r[f]])) });
+    }
     if (added.length || removed.length || updated.length)
       out.push({ model: c.model, counts: { added: added.length, updated: updated.length, removed: removed.length }, added, updated, removed });
   }
