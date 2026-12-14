@@ -1,7 +1,7 @@
 .PHONY: help appworld-data appworld-local groundtruth dev up build ps down logs sh test typecheck eval doctor
 
 help:
-	@echo "oa-pi · 常用命令"
+	@echo "komo · 常用命令"
 	@echo ""
 	@echo "准备"
 	@echo "  make appworld-data   装 AppWorld（uv 建 venv）并下载数据到 data/external/appworld（不进 git）"
@@ -18,7 +18,7 @@ help:
 	@echo "  make down          停止并删除容器"
 	@echo ""
 	@echo "评测（在 agent 容器里跑，结果写进 Postgres，网页“评测”页可看）"
-	@echo "  make eval SPLIT=dev N=15 M=   跑题 + AppWorld 单元测试判分（N 抽几道，0 = 全部；M 模型 id）"
+	@echo "  make eval SPLIT=dev N=15 M= A=   跑题 + AppWorld 单元测试判分（N 抽几道，0 = 全部；M 模型 id；A 执行 Agent 变体）"
 
 COMPOSE ?= docker compose
 COMPOSE_DEV = $(COMPOSE) -f docker-compose.yml -f docker-compose.dev.yml
@@ -26,6 +26,7 @@ S ?=
 SPLIT ?= dev
 N ?= 0
 M ?=
+A ?=
 AW = data/external/appworld
 LOCAL_ENVS ?= http://localhost:9101,http://localhost:9102,http://localhost:9103,http://localhost:9104
 
@@ -79,4 +80,4 @@ doctor:
 
 # ---------- 评测 ----------
 eval:
-	$(COMPOSE) exec agent node dist/cli/eval.js --split $(SPLIT) --sample $(N) $(if $(M),--model $(M),)
+	$(COMPOSE) exec agent node dist/cli/eval.js --split $(SPLIT) --sample $(N) $(if $(M),--model $(M),) $(if $(A),--agent $(A),)

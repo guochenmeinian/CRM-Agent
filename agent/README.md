@@ -1,4 +1,4 @@
-# oa-pi agent
+# komo agent
 
 这是整个后端，一个基于 [pi](https://github.com/earendil-works/pi)（`@earendil-works/pi-agent-core` + `@earendil-works/pi-ai`）的 TypeScript 服务，它在 EnterpriseOps-Gym 的企业系统沙盒里运行调用工具的 Agent。
 

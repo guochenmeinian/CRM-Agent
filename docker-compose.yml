@@ -1,11 +1,11 @@
-# oa-pi · 全栈编排：AppWorld 环境服务（代码执行沙盒，多副本）+ Postgres + Redis + agent 服务（TypeScript，基于 pi）+ Next.js 前端
+# komo · 全栈编排：AppWorld 环境服务（代码执行沙盒，多副本）+ Postgres + Redis + agent 服务（TypeScript，基于 pi）+ Next.js 前端
 #                 + 可观测 Langfuse（profile obs，按需启动）
 #
 #   cp .env.example .env        # 填 LLM_*（或 DEEPSEEK_API_KEY）
 #   make appworld-data          # 首次：下载 AppWorld 数据到 data/external/appworld（不进 git）
 #   docker compose up -d --build
 #   docker compose --profile obs up -d   # 加上 Langfuse
-name: oa-pi
+name: komo
 
 # 模型 key 等配置：根目录 .env 必需；agent/.env（可选）里的同名变量覆盖它
 x-env-files: &env-files
@@ -74,7 +74,7 @@ services:
   agent:
     build:
       context: ./agent
-    image: oa-pi-agent:latest
+    image: komo-agent:latest
     restart: unless-stopped
     env_file: *env-files
     environment:
@@ -87,8 +87,8 @@ services:
       LANGFUSE_HOST: http://langfuse-web:3000
       LANGFUSE_UI: http://localhost:${LANGFUSE_HOST_PORT:-3100}
       # 和下面 Langfuse 首次启动建项目用的 key 一致；.env 里留空就用这对本地默认值，clone 下来不用配就有追踪
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-oa-pi-local}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-oa-pi-local}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-komo-local}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-komo-local}
       APPWORLD_URLS: http://appworld:9000
       APPWORLD_DATA: /data/external/appworld/data
     ports:
@@ -106,7 +106,7 @@ services:
       context: ./web
       args:
         BACKEND_URL: http://agent:8000
-    image: oa-pi-web:latest
+    image: komo-web:latest
     restart: unless-stopped
     environment:
       PORT: 3000
@@ -135,7 +135,7 @@ services:
       - "127.0.0.1:${LANGFUSE_HOST_PORT:-3100}:3000"
     environment: &lf-env
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/postgres
-      SALT: ${LANGFUSE_SALT:-oa-pi-local-salt}
+      SALT: ${LANGFUSE_SALT:-komo-local-salt}
       ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
       TELEMETRY_ENABLED: "false"
       CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
@@ -159,17 +159,17 @@ services:
       LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
       REDIS_CONNECTION_STRING: redis://redis:6379/1
       NEXTAUTH_URL: http://localhost:${LANGFUSE_HOST_PORT:-3100}
-      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-oa-pi-local-nextauth}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-komo-local-nextauth}
       # 首次启动自动建好组织、项目、API key 和登录账号（值在 .env 里），不用手点
-      LANGFUSE_INIT_ORG_ID: oa-pi
-      LANGFUSE_INIT_ORG_NAME: oa-pi
-      LANGFUSE_INIT_PROJECT_ID: oa-pi
-      LANGFUSE_INIT_PROJECT_NAME: oa-pi
-      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-oa-pi-local}
-      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-oa-pi-local}
-      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_ADMIN_EMAIL:-admin@oa-pi.local}
+      LANGFUSE_INIT_ORG_ID: komo
+      LANGFUSE_INIT_ORG_NAME: komo
+      LANGFUSE_INIT_PROJECT_ID: komo
+      LANGFUSE_INIT_PROJECT_NAME: komo
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-komo-local}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-komo-local}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_ADMIN_EMAIL:-admin@komo.local}
       LANGFUSE_INIT_USER_NAME: admin
-      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:-oa-pi-local}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:-komo-local}
 
   langfuse-worker:
     profiles: [obs]

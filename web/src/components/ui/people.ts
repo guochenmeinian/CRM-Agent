@@ -5,7 +5,7 @@ import { listPeople, type Person } from "@/lib/api";
 
 /* 当前以谁的身份用这些应用：题库里的 106 个人之一，选择存在本地，对话页和评测页共用 */
 
-const KEY = "oa-pi.person";
+const KEY = "komo.person";
 
 export function usePeople() {
   const [people, setPeople] = useState<Person[]>([]);

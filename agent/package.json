@@ -1,7 +1,7 @@
 {
-  "name": "oa-pi-agent",
+  "name": "komo-agent",
   "version": "0.1.0",
-  "description": "oa-pi agent 服务：沙盒层（AppWorld 环境服务）+ 代码 agent（pi）+ 存储 + HTTP API",
+  "description": "komo agent 服务：沙盒层（AppWorld 环境服务）+ 代码 agent（pi）+ 存储 + HTTP API",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
