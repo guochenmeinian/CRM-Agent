@@ -30,7 +30,7 @@ export interface ObsConfig {
   secretKey: string;
 }
 
-export const tracer = () => trace.getTracer("appworld-lab-agent");
+export const tracer = () => trace.getTracer("crm-lab-agent");
 
 let active: { provider: NodeTracerProvider; cfg: ObsConfig } | null = null;
 /** 还没发完的 score 请求：退出前等它们 */
@@ -44,7 +44,7 @@ export function initTracing(cfg: ObsConfig | null, processor?: SpanProcessor): b
     headers: { Authorization: basicAuth(cfg!) },
   }), { scheduledDelayMillis: 2000 })];
   const provider = new NodeTracerProvider({
-    resource: resourceFromAttributes({ "service.name": "appworld-lab-agent" }),
+    resource: resourceFromAttributes({ "service.name": "crm-lab-agent" }),
     spanProcessors,
   });
   provider.register();   // 同时注册 AsyncLocalStorage 上下文：await 之后 context.active() 仍是当前 span

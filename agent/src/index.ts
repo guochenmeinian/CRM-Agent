@@ -1,44 +1,105 @@
-/**
- * agent 服务入口：沙盒层（AppWorld 环境服务池）+ harness（pi Agent）+ 存储 + HTTP API，一个进程。
- */
-import { buildApp } from "./api/server.js";
+import Fastify from "fastify";
+import { join } from "node:path";
 import { loadConfig, loadDotenv } from "./config.js";
+import { ModelRegistry, resolveModel } from "./models.js";
+import { initTracing } from "./obs/trace.js";
 import { piRunner } from "./harness/loop.js";
-import { catalog, ModelRegistry } from "./models.js";
-import { AppWorldTasks } from "./sandbox/appworld/tasks.js";
-import { EnvPool } from "./sandbox/appworld/pool.js";
-import { RunStore } from "./store/runs.js";
-import { PgDb } from "./store/db.js";
-import { initTracing, shutdownTracing } from "./obs/trace.js";
+import { actions, invoke, prompt, tasks, tools } from "./crm.js";
 
-async function main(): Promise<void> {
-  loadDotenv();
-  const config = loadConfig();
-  initTracing(config.langfuse);
-  if (!config.databaseUrl) throw new Error("DATABASE_URL 未配置：评测记录存在 Postgres 里");
-  const db = await new PgDb(config.databaseUrl).init();   // 连不上就别启动
-  const bank = new AppWorldTasks(config.appworldData);
-  if (!bank.available) console.warn(`[agent] 没找到 AppWorld 数据：${config.appworldData}`);
-  const pool = await EnvPool.create(config.appworldUrls);
-  const runner = piRunner(new ModelRegistry());
-  const app = buildApp({ config, bank, pool, runs: new RunStore(db), runner, db });
-
-  const shutdown = async () => {
-    await app.close();
-    await db.close();
-    await shutdownTracing();   // 把缓冲里的 span 发完
-    process.exit(0);
-  };
-  process.on("SIGTERM", shutdown);
-  process.on("SIGINT", shutdown);
-
-  await app.listen({ port: config.port, host: config.host });
-  console.log(`[agent] http://${config.host}:${config.port}  models=${catalog(config).map((m) => m.id).join(",") || "(none)"}  `
-    + `tasks=${bank.load().size}  envs=${pool.size}  postgres=on  `
-    + `langfuse=${config.langfuse?.host ?? "off"}`);
-}
-
-main().catch((err) => {
-  console.error("[agent] failed to start:", err);
-  process.exit(1);
-});
+loadDotenv();
+const config = loadConfig();
+initTracing(config.langfuse);
+const model = resolveModel(config);
+const run = piRunner(new ModelRegistry());
+const dir = join(config.dataDir, "crm");
+const source = process.env.CRM_SOURCE || "demo";
+if (!["demo", "b2b"].includes(source)) throw new Error("Invalid CRM_SOURCE");
+const path = join(dir, source + ".sqlite");
+const sets = {
+  single: tasks(dir, "single"),
+  interactive: tasks(dir, "interactive"),
+};
+const app = Fastify({ bodyLimit: 64000 });
+app.get("/health", async () => ({ ok: true }));
+app.get("/api/info", async () => ({
+  source,
+  model: model?.id,
+  schema: await invoke(path, "inspect_schema", ""),
+  single: sets.single.length,
+  interactive: sets.interactive.length,
+}));
+app.get<{ Querystring: { split?: string; offset?: string } }>(
+  "/api/tasks",
+  async ({ query }) => {
+    const set = query.split === "interactive" ? sets.interactive : sets.single;
+    const offset = Math.max(0, Number(query.offset) || 0);
+    return set.slice(offset, offset + 10);
+  },
+);
+app.post<{ Body: { tool: string; input: string } }>(
+  "/api/tool",
+  async ({ body }, res) => {
+    if (
+      !tools.includes(body?.tool) ||
+      typeof body.input !== "string" ||
+      body.input.length > 8000
+    )
+      return res.code(400).send({ error: "无效请求" });
+    return invoke(path, body.tool, body.input);
+  },
+);
+type Message = { role: "assistant" | "user"; content: string };
+app.post<{ Body: { messages: Message[] } }>(
+  "/api/chat",
+  async ({ body }, res) => {
+    if (!model) return res.code(503).send({ error: "请配置模型并重启服务" });
+    const messages = body?.messages;
+    if (
+      !Array.isArray(messages) ||
+      messages.length > 15 ||
+      messages.length % 2 !== 1 ||
+      messages.some(
+        (m, i) =>
+          m?.role !== (i % 2 ? "assistant" : "user") ||
+          typeof m.content !== "string",
+      )
+    )
+      return res.code(400).send({ error: "对话格式错误" });
+    let answer = "";
+    const calls: string[] = [];
+    const result = await run({
+      model,
+      messages,
+      systemPrompt: prompt,
+      maxSteps: config.maxSteps,
+      timeoutMs: config.timeoutMs,
+      act: actions((text) => {
+        answer = text;
+      }),
+      async callTool(name, args) {
+        calls.push(name);
+        try {
+          const data = await invoke(path, name, String(args.input));
+          const text = JSON.stringify(data);
+          if (text.length > 16000)
+            return {
+              ok: false,
+              text: "Too large. Select fewer columns or rows.",
+            };
+          return { ok: !(data as { error?: string }).error, text };
+        } catch {
+          return { ok: false, text: "Query failed or timed out." };
+        }
+      },
+    });
+    if (result.error || !answer)
+      return res
+        .code(502)
+        .send({
+          error: result.error ? "模型调用失败或超时" : "达到步数上限",
+          calls,
+        });
+    return { answer, calls, steps: result.steps, usage: result.usage };
+  },
+);
+console.log(await app.listen({ host: config.host, port: config.port }));

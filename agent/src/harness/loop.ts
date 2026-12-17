@@ -1,22 +1,11 @@
-/**
- * 跑一段模型对话：pi（@earendil-works/pi-agent-core）的 Agent，没有工具定义，只有文字。
- *
- * 输入：提示词消息（最后一条是这次要做的事）、可选的 system prompt、多轮时上一轮结束时的完整上下文。
- * 模型每回一次（一步），交给调用方的 act 决定接下来怎么办——这是 agent 之间唯一不同的地方：
- *   官方 ReAct（agents/official/）       取代码块执行，输出作为下一条消息；交卷就停
- *   执行 agent（agents/react/）          有代码就执行；没代码就是最后的答复
- *   调度 agent（agents/orchestrator/）    回复里有 <task> 就交给执行 agent 去做，结果作为下一条消息；没有就是回复用户
- * act 可以改写这条回复在上下文里的样子（content），给出下一条用户消息（next），或者结束（done）。
- * 到 maxSteps 也停。采样、重试见 model.ts；消息格式转换见 messages.ts。
- */
 import { Agent } from "@earendil-works/pi-agent-core";
 import { context, trace, type Context, type Span } from "@opentelemetry/api";
 import { attrs, child, fail, json } from "../obs/trace.js";
-import type { PromptMessage } from "./agents/shared.js";
+interface PromptMessage { role: "user" | "assistant"; content: string }
 import { chatOf, lastAssistantText, textOf, transcriptOf, usageOf, usagesOf, type AnyMsg, type TranscriptItem } from "./messages.js";
 import { modelStream } from "./model.js";
 import type { ModelOption, ModelRegistry, Usage } from "../models.js";
-import type { ToolResult } from "../sandbox/types.js";
+interface ToolResult { ok: boolean; text: string }
 
 export type { TranscriptItem } from "./messages.js";
 
@@ -102,8 +91,6 @@ async function tracedCall(parent: Context, step: number, name: string, args: Rec
   }
 }
 
-/** 代码执行在 pi 的 Agent 里只有这一种“工具” */
-export const EXECUTE = "execute";
 
 const ZERO = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 const userMsg = (text: string) => ({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() });

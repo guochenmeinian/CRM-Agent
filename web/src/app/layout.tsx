@@ -1,14 +1,6 @@
-import type { Metadata } from "next";
-import "./globals.css";
-
-export const metadata: Metadata = {
-  title: "appworld-lab",
-  description: "在 AppWorld 里跑代码 Agent、看每一步、判分",
-};
-
-export default function RootLayout({
-  children,
-}: Readonly<{ children: React.ReactNode }>) {
+import "./style.css";
+export const metadata = { title: "CRM Lab · B2B 工作台" };
+export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="zh-CN">
       <body>{children}</body>

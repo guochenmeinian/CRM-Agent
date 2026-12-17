@@ -41,13 +41,8 @@ function key(name: string): string {
 export interface Config {
   port: number;
   host: string;
-  corsOrigins: string[];
   /** 数据根目录；容器里是 /data（compose 挂载 ./data） */
   dataDir: string;
-  /** AppWorld 的 data 目录（题目、基础库、API 文档）：默认 <dataDir>/external/appworld/data */
-  appworldData: string;
-  /** AppWorld 环境服务的地址（逗号分隔）。compose 里写服务名，启动时展开成每个副本 */
-  appworldUrls: string[];
   /** 主模型：LLM_*（任意 OpenAI 兼容端点）优先，否则 DEEPSEEK_* */
   main: { provider: string; apiKey: string; baseUrl: string; model: string } | null;
   /** 中转站：一个 key 下多家模型（CHAT_MODELS 列出） */
@@ -55,12 +50,9 @@ export interface Config {
   defaultChatModel: string;
   /** {"模型名": [未命中输入, 命中缓存输入, 输出]}，每百万 token */
   modelPrices: Record<string, [number, number, number]>;
-  /** 与官方 ReAct 基线一致：最多 50 步 */
   maxSteps: number;
   /** 单题墙钟上限（毫秒） */
   timeoutMs: number;
-  /** Postgres：运行记录和评测批次。必须配 */
-  databaseUrl: string;
   /** Langfuse（OTLP 追踪 + 判分）；三项都配了才开 */
   langfuse: { host: string; publicKey: string; secretKey: string } | null;
   /** 浏览器能打开的 Langfuse 地址（容器里的 LANGFUSE_HOST 浏览器打不开）；空 = 用 LANGFUSE_HOST */
@@ -90,11 +82,8 @@ export function loadConfig(): Config {
       : null;
   return {
     port: num("PORT", 8000),
-    host: str("HOST", "0.0.0.0"),
-    corsOrigins: str("CORS_ORIGINS", "http://localhost:3000").split(",").map((s) => s.trim()).filter(Boolean),
+    host: str("HOST", "127.0.0.1"),
     dataDir: str("OA_DATA_DIR") || resolve(REPO_ROOT, "data"),
-    appworldData: str("APPWORLD_DATA") || resolve(str("OA_DATA_DIR") || resolve(REPO_ROOT, "data"), "external", "appworld", "data"),
-    appworldUrls: str("APPWORLD_URLS", "http://localhost:9101").split(",").map((s) => s.trim()).filter(Boolean),
     main,
     relay: relayKey
       ? { apiKey: relayKey, baseUrl: str("RELAY_BASE_URL", "https://yunwu.ai/v1"),
@@ -102,9 +91,8 @@ export function loadConfig(): Config {
       : null,
     defaultChatModel: str("DEFAULT_CHAT_MODEL"),
     modelPrices: prices(str("MODEL_PRICES")),
-    maxSteps: num("AGENT_MAX_STEPS", 50),
-    timeoutMs: num("AGENT_TIMEOUT", 900) * 1000,
-    databaseUrl: str("DATABASE_URL"),
+    maxSteps: num("AGENT_MAX_STEPS", 10),
+    timeoutMs: num("AGENT_TIMEOUT", 50) * 1000,
     langfuse: str("LANGFUSE_HOST") && key("LANGFUSE_PUBLIC_KEY") && key("LANGFUSE_SECRET_KEY")
       ? { host: str("LANGFUSE_HOST"), publicKey: key("LANGFUSE_PUBLIC_KEY"), secretKey: key("LANGFUSE_SECRET_KEY") }
       : null,

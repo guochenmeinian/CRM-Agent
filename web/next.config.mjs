@@ -1,5 +1,5 @@
 /** @type {import('next').NextConfig} */
-const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:8000";
+const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
 
 const nextConfig = {
   output: "standalone",
@@ -8,7 +8,6 @@ const nextConfig = {
   experimental: {
     proxyTimeout: 60000,
   },
-  // fallback：app/api 下的流式代理（含动态路由 [id]）先匹配，其余再转给后端
   async rewrites() {
     return {
       fallback: [

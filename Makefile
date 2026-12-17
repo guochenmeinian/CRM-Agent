@@ -1,84 +1,44 @@
-.PHONY: sets help appworld-data groundtruth dev up build ps down logs sh test typecheck eval doctor
+.PHONY: install demo crm-data crm-import api web test build up down
+install:
+	npm --prefix agent ci
+	npm --prefix web ci
 
-help:
-	@echo "appworld-lab · 常用命令"
-	@echo ""
-	@echo "准备"
-	@echo "  make appworld-data   装 AppWorld（uv 建 venv）并下载数据到 data/external/appworld（不进 git）"
-	@echo "  make groundtruth     不调模型：用标准解法跑 train + dev，确认沙盒和判分链路"
-	@echo ""
-	@echo "开发 / 运行"
-	@echo "  make dev           全栈 + 源码挂载 + 热重载"
-	@echo "  make up            生产镜像起全栈"
-	@echo "  make logs / sh     日志（S=服务名）/ 进容器"
-	@echo "  make test          agent 单元测试（容器内 node --test）"
-	@echo "  make typecheck     web 与 agent 类型检查"
-	@echo "  make doctor        自检：模型连通 + 一轮工具调用（M=模型 id）"
-	@echo "  make down          停止并删除容器"
-	@echo ""
-	@echo "评测（在 agent 容器里跑，结果写进 Postgres，网页“评测”页可看）"
-	@echo "  make eval SPLIT=dev N=15 M= A=   跑题 + AppWorld 单元测试判分（N 抽几道，0 = 全部；M 模型 id；A 执行 Agent 变体）"
-	@echo "  make eval SET=holdout A=         按固定分层题集评测：learn 30 / holdout 15 / test 60"
-	@echo "  make sets                        打印三套题集，不跑题"
+demo:
+	python3 agent/crm.py data/crm/demo.sqlite build
 
-COMPOSE ?= docker compose
-COMPOSE_DEV = $(COMPOSE) -f docker-compose.yml -f docker-compose.dev.yml
-S ?=
-SPLIT ?= dev
-N ?= 0
-M ?=
-A ?=
-SET ?=
-AW = data/external/appworld
+crm-data:
+	@mkdir -p data/crm
+	@set -e; for name in b2b_schema tasks_b2b tasks_b2b_interactive; do \
+	  dest=data/crm/$$name.json; \
+	  curl -fsSL --retry 2 "https://huggingface.co/datasets/Salesforce/CRMArenaPro/resolve/main/$$name.json" -o "$$dest.part"; \
+	  python3 -c 'import json,sys; rows=json.load(open(sys.argv[1])); assert isinstance(rows,list) and rows; print(sys.argv[1],len(rows))' "$$dest.part"; \
+	  mv "$$dest.part" "$$dest"; \
+	done
 
-# ---------- 准备 ----------
-agent/node_modules:
-	cd agent && npm ci
+crm-import:
+	python3 agent/crm.py data/crm/b2b.sqlite build data/crm/records.json
 
-appworld-data:
-	mkdir -p $(AW)
-	cd $(AW) && uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python appworld==0.1.3.post1
-	printf 'export APPWORLD_ROOT=%s\nexport APPWORLD_CACHE=%s/.cache\n' "$(CURDIR)/$(AW)" "$(CURDIR)/$(AW)" > $(AW)/env.sh
-	cd $(AW) && . ./env.sh && .venv/bin/appworld install && .venv/bin/appworld download data --root .
+api: demo
+	npm --prefix agent run dev
 
-groundtruth:
-	$(COMPOSE) exec agent node dist/cli/groundtruth.js --split train,dev
-
-# ---------- 开发 / 运行 ----------
-dev:
-	$(COMPOSE_DEV) up -d --build -V
-
-up:
-	$(COMPOSE) up -d --build
-
-build:
-	$(COMPOSE) build
-
-ps:
-	$(COMPOSE) ps
-
-down:
-	$(COMPOSE) down
-
-logs:
-	$(COMPOSE) logs -f --tail=200 $(S)
-
-sh:
-	$(COMPOSE) exec $(or $(S),agent) sh
+web:
+	npm --prefix web run dev -- --hostname 127.0.0.1
 
 test:
-	$(COMPOSE_DEV) run --rm --no-deps agent npm test
+	npm --prefix agent run typecheck
+	npm --prefix agent test
 
-typecheck:
-	$(COMPOSE_DEV) run --rm --no-deps web npx tsc --noEmit
-	$(COMPOSE_DEV) run --rm --no-deps agent npm run typecheck
+build:
+	npm --prefix agent run build
+	npm --prefix web run build
 
-doctor:
-	$(COMPOSE_DEV) run --rm --no-deps agent npm run doctor -- $(M)
+up: demo
+	docker compose up -d --build
 
-# ---------- 评测 ----------
-eval:
-	$(COMPOSE) exec agent node dist/cli/eval.js --split $(SPLIT) --sample $(N) $(if $(M),--model $(M),) $(if $(A),--agent $(A),) $(if $(SET),--set $(SET),)
+down:
+	docker compose down
 
-sets: agent/node_modules
-	cd agent && npx tsx src/cli/eval.ts --list
+.PHONY: smoke
+smoke: demo
+	npm --prefix agent run build
+	cd agent && node test/smoke.mjs

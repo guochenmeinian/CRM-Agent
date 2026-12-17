@@ -1,7 +1,7 @@
 /**
  * 模型调用的底层细节：
  *
- *   采样        temperature=0、seed=100（和 AppWorld 官方实验配置一样）
+ *   采样        temperature=0、seed=100
  *   重试        每次模型调用失败最多试 3 次，指数退避加抖动
  *   max_tokens  16384：推理模型的思考也算在输出里，太小会把整次回答截掉，回复变成空的
  *   关掉思考    thinkingOff：deepseek 等默认深度思考，一步几千 token，又慢又贵
