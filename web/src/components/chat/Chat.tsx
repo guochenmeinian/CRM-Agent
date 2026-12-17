@@ -207,7 +207,7 @@ export default function Chat({ mode = "chat" }: { mode?: Mode }) {
     : (first?.trace_id ? `${lfProject}/sessions/${encodeURIComponent(`chat:${first.run_id}`)}` : null);
   // 这段对话（或这次运行）用的执行 Agent：开始前是当前选择，开始后跟着记录走（早先的对话没记，是默认的反思版）
   const fresh = !live && !first && !runParam;
-  const used = live ? live.agent : first ? (quiz ? last?.agent : first.executor) ?? "react+reflect" : agent;
+  const used = live ? live.agent : first ? (quiz ? last?.agent : first.executor) ?? "react" : agent;
   const openTests = () => { setPanelOpen(true); setPanelTab("tests"); };
 
   return (

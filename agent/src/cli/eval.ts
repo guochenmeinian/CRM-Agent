@@ -5,6 +5,7 @@
  * 用法：npm run eval -- --split dev --sample 15        # 按场景哈希抽 15 道（5 个场景 × 3 个变体），同样的 N 每次是同一批
  *       npm run eval -- --split dev --model turing/gpt-5.6-terra --tag terra --resume
  *       npm run eval -- --split dev --sample 15 --agent official   # 换执行 agent 的变体（agents/index.ts），同一批题对比 = 消融
+ *       npm run eval -- --set holdout                              # 固定分层题集：learn / holdout / test（sandbox/appworld/sets.ts）
  * 输出：每题一条运行记录（Postgres sessions 表，kind = eval）；汇总一份批次报告（batches 表，按 tag）。
  * 选题、并发、存报告都在 harness/batch.ts，网页上的“新评测”用的是同一套。
  */
@@ -15,7 +16,8 @@ import { AGENT_NAMES, DEFAULT_AGENT, isAgent } from "../harness/agents/index.js"
 import { initTracing, shutdownTracing } from "../obs/trace.js";
 import { batchTag, batchTasks, runBatch, type summarize } from "../harness/batch.js";
 import { catalog, ModelRegistry, resolveModel } from "../models.js";
-import { AppWorldTasks, isSplit, SPLITS } from "../sandbox/appworld/tasks.js";
+import { AppWorldTasks, isSplit, scenarioOf, SPLITS } from "../sandbox/appworld/tasks.js";
+import { isSet, pickSet, SET_NAMES, SETS } from "../sandbox/appworld/sets.js";
 import { EnvPool } from "../sandbox/appworld/pool.js";
 import { RunStore } from "../store/runs.js";
 import { PgDb } from "../store/db.js";
@@ -35,6 +37,17 @@ function printTable(s: ReturnType<typeof summarize>): void {
   console.log(`tokens ${JSON.stringify(o.tokens)}${o.cost != null ? `  cost ${o.cost}` : ""}`);
 }
 
+/** --list：不跑题，只打印三套题集（场景、难度、涉及的应用、题面开头） */
+function listSets(dataDir: string): void {
+  const bank = new AppWorldTasks(dataDir);
+  for (const name of SET_NAMES) {
+    const tasks = pickSet(bank, name);
+    const scen = new Map(tasks.map((t) => [scenarioOf(t.task_id), t]));
+    console.log(`\n${name}  ${SETS[name].split}  ${scen.size} 个场景 ${tasks.length} 题  ${SETS[name].about}`);
+    for (const [s, t] of scen) console.log(`  ${s}  d${t.difficulty ?? "-"}  ${(t.apps ?? []).filter((x) => !["supervisor", "api_docs"].includes(x)).join(",").padEnd(28)} ${t.instruction.slice(0, 70)}`);
+  }
+}
+
 async function main(): Promise<void> {
   loadDotenv();
   const config = loadConfig();
@@ -43,9 +56,14 @@ async function main(): Promise<void> {
     split: { type: "string", default: "dev" }, limit: { type: "string", default: "0" }, concurrency: { type: "string", default: "0" },
     model: { type: "string", default: "" }, tag: { type: "string", default: "" },
     sample: { type: "string", default: "0" }, resume: { type: "boolean", default: false }, agent: { type: "string", default: DEFAULT_AGENT },
+    set: { type: "string", default: "" }, list: { type: "boolean", default: false },
   } });
+  if (a.set && !isSet(a.set)) throw new Error(`--set 只能是 ${SET_NAMES.join(" / ")}`);
+  const set = a.set && isSet(a.set) ? a.set : undefined;
+  if (set) a.split = SETS[set].split;
   if (!isAgent(a.agent!)) throw new Error(`--agent 只能是 ${AGENT_NAMES.join(" / ")}`);
   if (!isSplit(a.split!)) throw new Error(`--split 只能是 ${SPLITS.join(" / ")}`);
+  if (a.list) return listSets(config.appworldData);
   const model = resolveModel(config, a.model);
   if (!model) throw new Error(`模型 ${a.model || "(默认)"} 不可用；已配置：${catalog(config).map((m) => m.id).join(", ")}`);
   if (!config.databaseUrl) throw new Error("DATABASE_URL 未配置：评测记录存在 Postgres 里");
@@ -56,7 +74,7 @@ async function main(): Promise<void> {
   const down = (await pool.status()).filter((s) => !s.ok);
   if (down.length) throw new Error(`环境服务连不上：${down.map((s) => s.url).join(", ")}`);
   const opts = { model, split: a.split, sample: Number(a.sample) || 0, limit: Number(a.limit) || 0,
-    concurrency: Number(a.concurrency) || pool.size, tag: a.tag || undefined, resume: a.resume, agent: a.agent };
+    concurrency: Number(a.concurrency) || pool.size, tag: a.tag || undefined, resume: a.resume, agent: a.agent, set };
   const db = await new PgDb(config.databaseUrl).init();
   const store = new RunStore(db);
   const tasks = batchTasks(bank, opts);

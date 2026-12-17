@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "komo",
+  title: "appworld-lab",
   description: "在 AppWorld 里跑代码 Agent、看每一步、判分",
 };
 

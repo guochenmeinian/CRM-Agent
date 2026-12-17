@@ -61,8 +61,6 @@ export interface Config {
   timeoutMs: number;
   /** Postgres：运行记录和评测批次。必须配 */
   databaseUrl: string;
-  /** Redis 地址：目前只用于健康检查；空 = 用内存实现 */
-  redisUrl: string;
   /** Langfuse（OTLP 追踪 + 判分）；三项都配了才开 */
   langfuse: { host: string; publicKey: string; secretKey: string } | null;
   /** 浏览器能打开的 Langfuse 地址（容器里的 LANGFUSE_HOST 浏览器打不开）；空 = 用 LANGFUSE_HOST */
@@ -107,7 +105,6 @@ export function loadConfig(): Config {
     maxSteps: num("AGENT_MAX_STEPS", 50),
     timeoutMs: num("AGENT_TIMEOUT", 900) * 1000,
     databaseUrl: str("DATABASE_URL"),
-    redisUrl: str("REDIS_URL"),
     langfuse: str("LANGFUSE_HOST") && key("LANGFUSE_PUBLIC_KEY") && key("LANGFUSE_SECRET_KEY")
       ? { host: str("LANGFUSE_HOST"), publicKey: key("LANGFUSE_PUBLIC_KEY"), secretKey: key("LANGFUSE_SECRET_KEY") }
       : null,

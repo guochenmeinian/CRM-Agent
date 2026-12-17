@@ -1,6 +1,6 @@
 # 架构设计
 
-这份文档说明 agent 服务每一层做了什么、为什么这么做，以及还没解决的问题。后续要加的部件和消融顺序见 [appworld-plan.md](appworld-plan.md)。
+这份文档说明 agent 服务每一层做了什么、为什么这么做，以及还没解决的问题。执行 agent 各层变体的设计见 [harness-design.md](harness-design.md)，题集见 [task-sets.md](task-sets.md)。
 
 ## 1. 要解决的问题
 
@@ -33,9 +33,9 @@ flowchart TB
 
 ## 3. 分层和每层的取舍
 
-### 3.1 Agent：执行、调度，以及官方基线
+### 3.1 Agent：官方基线、执行变体与对话调度
 
-有三个 agent，跑在同一个循环上。循环是 pi 的一个不带工具的 Agent（没有工具定义，只有文字），加上 `shouldStopAfterTurn` 钩子：模型每回一次，钩子把这条回复交给这个 agent 的 `act`，由它决定改写这条回复在上下文里的样子、给出下一条用户消息（用 `steer` 放进队列，循环接着调模型），或者结束；到步数上限也结束。三个 agent 只有 `act` 不同。
+所有 agent 都跑在 `harness/loop.ts` 的同一个循环上：pi 的一个不带工具定义的纯文本 Agent，加上 `shouldStopAfterTurn` 钩子。模型每回一步，钩子把回复交给当前 agent 的 `act` 函数，决定执行代码后把输出通过 `steer` 塞回下一轮，还是结束循环。各 agent 的全部差异只在提示词和 `act`。
 
 **official**（`harness/agents/official/`）是 AppWorld 官方实验里的 ReAct Code Agent（`experiments/code/simplified/react_code_agent.py`，配置取自 `experiments/configs/simplified_react_code_agent`），照原样搬过来，评测时用 `--agent official` 作为基线：
 
@@ -45,7 +45,9 @@ flowchart TB
 
 交卷是 Agent 在代码里调用 `apis.supervisor.complete_task(answer=...)`，每次执行之后查一下 `/task_completed`，交了就结束，否则到 50 步停。采样用 temperature 0、seed 100，环境服务用官方默认的 `random_seed=100` 和 `raise_on_extra_parameters=True`。
 
-**执行 Agent**（`harness/agents/react/`，变体 `react` 和 `react+reflect`）是评测和对话实际用的。写代码的部分和官方一样，区别在结束方式：回复里有代码块就执行，没有代码块就是最后的答复，格式是 `<output>答案</output><message>给人看的一句话</message>`，不需要答案的任务 `<output>` 空着，做不到的事在 `<message>` 里说明，不拿别的操作顶替。第一次给出答复时，如果之前写过代码，就先反思一次：把题目和这件事开始以来改过的数据（用 `/oa/changes` 算，减掉开始前已有的改动，每张表一行，带几个行号）摆给它，问它有没有做全、有没有多改、答案是不是只有值，对了就原样再答一次，不对就接着写代码改。它完全不知道 AppWorld 的"当前任务"和 `complete_task`，这些由评测适配器处理（3.5）。
+**执行 Agent `react`**（`harness/agents/react/`）是评测和对话默认用的。写代码的部分和官方一样，区别在结束方式：回复里有代码块就执行，没有代码块就是最后的答复，格式是 `<output>答案</output><message>给人看的一句话</message>`，不需要答案的任务 `<output>` 空着，做不到的事在 `<message>` 里说明，不拿别的操作顶替。它完全不知道 AppWorld 的"当前任务"和 `complete_task`，这些由评测适配器处理（3.5）。
+
+**执行 Agent `plan`**（`harness/agents/plan/`）在 `react` 之上加了规划与并行只读查询：规划 agent 先输出 JSON 任务说明（目标、数据源、歧义、是否需要答案和子任务列表），最多 3 个只读子任务各自用干净上下文按 `needs` 依赖并行查询（沙盒 `/execute` 排队互斥执行），查到的结果汇成结果表交给最后一个子 agent 串行完成写操作和 `<output>/<message>` 答复；规划两次不合格则自动退回单个 `react`。详见 [harness-design.md](harness-design.md)。
 
 **调度 Agent**（`harness/agents/orchestrator/`）只在对话里用，有 system prompt，说明它替谁办事、现在几点、执行 Agent 能操作哪些应用。用户的话需要查或改数据时，它的回复只写一个或几个 `<task>`，钩子按顺序把每个任务交给执行 Agent，每个任务一个新的上下文，但在同一个世界里，前面任务改过的数据和定义的变量都还在；做完把每个任务的 `<output>` 和 `<message>` 包成 `<result>` 作为下一条消息，它再据此回复用户或者继续发任务。不需要应用时直接回复。对话里环境只在第一次发任务时才借、载入和重放，打招呼、问前文这类话不碰环境，省下借环境和重放之前几轮代码的时间。执行 Agent 看不到对话，所以任务要写得自成一体，例如用户问"Tammy 那三笔的备注分别是什么"，它发出的任务是 "Find the three Venmo payments to Tammy Weaver from the last 7 days and tell me the note attached to each of the three amounts: $10.00, $95.00, and $147.00."。一次运行里调度和执行的步号共用一套计数，执行 Agent 的步骤嵌在调度发任务的那一步里，前端和 trace 都按这个顺序展示。
 
@@ -117,11 +119,10 @@ flowchart TB
 
 pi 的 Agent 只负责循环本身：调模型、把消息接回上下文，其余的都是钩子。官方 ReAct 不用工具调用，所以这里只用了 `shouldStopAfterTurn`（取代码、执行、判断交卷和步数）和 `steer`（把执行输出作为下一条用户消息），模型调用的重试和采样参数在 `streamFn` 外面包了一层。harness 要迭代的正是这些地方，框架越薄，每一处改动的效果越容易在消融里单独测出来。
 
-## 5. 已知问题和下一步
+## 5. 已知边界与后续方向
 
-| 问题 | 计划 |
+| 边界 | 已有底座 / 后续方向 |
 |---|---|
-| 基线只在验证集上抽样跑过 | 先在整个验证集上跑朴素基线，作为后面每一步消融的对照，最后再跑普通测试集和高难度测试集 |
-| 没有交卷前的复核，多改了数据要到判分时才知道 | 交卷前 `save_state`，复核 agent 只读核对题面要求和改动范围，有问题就 `load_state` 回滚再改 |
-| 容器还没有用 seccomp 禁掉 `execve`、`fork` 这类系统调用 | 加 seccomp 配置，并用已知的逃逸方式写一条回归测试 |
-| 没有跨题记忆 | 只从训练集上 Agent 自己跑通的轨迹里提炼经验，按应用和 API 检索 |
+| 细粒度漏改或误改要到判分时才暴露 | 镜像 `/oa/changes` 与 `sandbox/appworld/changes.ts` 已能输出表级增删改摘要，可接独立上下文的只读核对 agent 交卷前把关 |
+| 每次运行从零摸索，没有跨题经验沉淀 | `sets.ts` 已固定 `learn / holdout / test`（含 3 个仅在 `test` 出现的应用），可用于从失败轨迹提炼手册并检验泛化 |
+| 容器还没有用 seccomp 禁掉 `execve`、`fork` 这类系统调用 | 补齐容器 seccomp 配置，并用已知的 Python 沙盒绕过用例写回归测试 |

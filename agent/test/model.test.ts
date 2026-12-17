@@ -1,9 +1,10 @@
-/** 三个 agent 的部件（agents/*.ts）、模型调用的细节（model.ts），以及用假模型驱动真实 pi Agent 跑一段。 */
+/** 各个 agent 的部件（agents/*.ts）、模型调用的细节（model.ts），以及用假模型驱动真实 pi Agent 跑一段。 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { extractCode, outputMessage, proseOf, textToMessages } from "../src/harness/agents/shared.js";
 import { officialAct as reactAct, officialMessages } from "../src/harness/agents/official/index.js";
-import { answerValue, changesBrief, changesSince, reactAct as dataAct, reactMessages, parseFinal, type Final } from "../src/harness/agents/react/index.js";
+import { changesBrief, changesSince } from "../src/sandbox/appworld/changes.js";
+import { answerValue, reactAct as dataAct, reactMessages, parseFinal, type Final } from "../src/harness/agents/react/index.js";
 import { orchestratorAct, resultMessage, tasksOf } from "../src/harness/agents/orchestrator/index.js";
 import { AGENT_NAMES, DEFAULT_AGENT } from "../src/harness/agents/index.js";
 import { modelStream, thinkingOff } from "../src/harness/model.js";
@@ -116,9 +117,9 @@ test("执行结果带 terminate（代码里交了卷）：执行完就结束，�
   assert.equal(r.answer, "```python\napis.supervisor.complete_task()\n```");     // 最后一条回复的原文，怎么解读由 agent 决定
 });
 
-test("变体注册表：official / react / react+reflect，默认 react+reflect", () => {
-  assert.deepEqual(AGENT_NAMES, ["official", "react", "react+reflect"]);
-  assert.equal(DEFAULT_AGENT, "react+reflect");
+test("变体注册表：official / react / plan，默认 react", () => {
+  assert.deepEqual(AGENT_NAMES, ["official", "react", "plan"]);
+  assert.equal(DEFAULT_AGENT, "react");
 });
 
 test("执行 agent 的提示词：官方模板只改了结束方式，示范题以 <output>/<message> 结尾", () => {
@@ -143,7 +144,7 @@ test("答复解析：<output> 交给判分，<message> 给人看；没写标签�
 const TX = { model: "venmo.Transaction", counts: { added: 0, updated: 1, removed: 0 }, added: [], removed: [],
   updated: [{ id: 1147, fields: ["description"], before: { description: "Gas" }, after: { description: "[deleted]" } }] };
 
-test("反思看的改动：只算这件事开始以后的；摘要每张表一行", () => {
+test("数据改动：只算某个时刻以后的；摘要每张表一行", () => {
   const note = { model: "simple_note.Note", counts: { added: 1, updated: 0, removed: 0 }, added: [{ id: 3084, title: "probe" }], updated: [], removed: [] };
   assert.deepEqual(changesSince([TX], [TX, note]), [note]);           // 前一轮改的那笔不算
   const again = { ...TX, updated: [{ ...TX.updated[0], after: { description: "x" } }] };
@@ -159,26 +160,19 @@ test("反思看的改动：只算这件事开始以后的；摘要每张表一�
   assert.equal(changesBrief([]), "No data has been changed.");
 });
 
-test("执行 agent：有代码就执行；第一次答复先反思（带上改动），再答一次才结束", async () => {
+test("执行 agent：有代码就执行，输出作为下一条消息；没有代码块的回复就是答复", async () => {
   const seen: any[] = [];
   const codes: string[] = [];
   let final: Final | null = null;
   const reg = fakeRegistry(["```python\nprint(apis.venmo.show_venmo_balance())\n```",
-    "<output>7909.0</output><message>$7,909</message>", "<output>7909</output><message>Your balance is $7,909.</message>", "never"], seen);
+    "<output>7909</output><message>Your balance is $7,909.</message>", "never"], seen);
   const r = await piRunner(reg)({ model: MODEL, messages: MSGS, callTool: recorder(codes), maxSteps: 50, timeoutMs: 5000,
-    act: dataAct({ instruction: "How much is in my venmo?", changes: async () => [TX], onFinal: (f) => { final = f; } }) });
+    act: dataAct({ onFinal: (f) => { final = f; } }) });
   assert.deepEqual(codes, ["print(apis.venmo.show_venmo_balance())"]);
-  assert.equal(seen.length, 3);
-  const reflect = seen[2].messages.at(-1).content[0].text;
-  assert.ok(reflect.startsWith("Before you finish") && reflect.includes("Task: How much is in my venmo?") && reflect.includes("ids 1147"));
+  assert.equal(seen.length, 2);
+  assert.ok(seen[1].messages.at(-1).content[0].text.startsWith("Output:"));
   assert.deepEqual(final, { output: "7909", message: "Your balance is $7,909." });
-  assert.equal(r.steps, 3);
-
-  // 没写过代码（比如一上来就说做不到）：不反思，直接结束
-  let f2: Final | null = null;
-  const r2 = await piRunner(fakeRegistry(["<output></output><message>No API can delete transactions.</message>"]))({ model: MODEL, messages: MSGS,
-    callTool: recorder([]), maxSteps: 50, timeoutMs: 5000, act: dataAct({ instruction: "x", changes: async () => [], onFinal: (f) => { f2 = f; } }) });
-  assert.deepEqual([r2.steps, f2!.message], [1, "No API can delete transactions."]);
+  assert.equal(r.steps, 2);
 });
 
 test("调度 agent：<task> 依次交给执行 agent，结果包成 <result> 接着说；没有 <task> 就是给用户的回复", async () => {

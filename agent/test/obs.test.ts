@@ -20,7 +20,6 @@ test("一道题 = 一条 trace：eval → agent → generation / tool", async ()
     "Let me check.\n```python\nprint(1)\n```",
     "Like it.\n```python\napis.spotify.like_song(song_id=1)\n```",
     "<output></output>\n<message>Liked it.</message>",
-    "<output></output>\n<message>Liked it.</message>",              // 反思之后再答一次
   ]));
   const rec = await runTask({ config: makeConfig({ appworldData: data }), pool: new EnvPool(["http://env:1"], new FakeAppWorld().fetch), runner },
     new AppWorldTasks(data).get("aaa1111_1")!, MODEL, { tag: "t1" });
@@ -30,7 +29,7 @@ test("一道题 = 一条 trace：eval → agent → generation / tool", async ()
   const by = (n: string) => spans.filter((s) => s.name === n);
   const [root] = by("eval"), [agent] = by("data agent");
   const gens = by("generation"), tools = by("tool execute");
-  assert.equal(gens.length, 4);
+  assert.equal(gens.length, 3);
   assert.equal(tools.length, 2);
   assert.ok(spans.every((s) => s.spanContext().traceId === root.spanContext().traceId), "全在同一条 trace 里");
   assert.equal(parentOf(root), undefined);
@@ -60,7 +59,7 @@ test("一道题 = 一条 trace：eval → agent → generation / tool", async ()
   assert.equal(tools[1].attributes["langfuse.observation.type"], "tool");
   assert.deepEqual(JSON.parse(String(tools[1].attributes["langfuse.observation.input"])), { code: "apis.spotify.like_song(song_id=1)" });
   assert.equal(tools[1].attributes["oa.step"], 2);
-  assert.equal(agent.attributes["oa.steps"], 4);
+  assert.equal(agent.attributes["oa.steps"], 3);
 });
 
 test("postScore：Basic 认证，布尔分数按 0/1 发", async () => {

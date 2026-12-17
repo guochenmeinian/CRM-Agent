@@ -15,7 +15,7 @@ export type RunRecord = Record<string, any> & { run_id: string; task_id: string 
 export const summary = (r: RunRecord) => Object.fromEntries(SUMMARY_KEYS.map((k) => [k, r[k] ?? null]));
 
 /** 一轮里属于“回答”的字段，其余是题目和指标 */
-const ANSWER_KEYS = ["answer", "message", "tasks", "error", "calls", "transcript", "usage", "checks", "changes", "context", "replay", "tokens", "cost", "ms", "model"] as const;
+const ANSWER_KEYS = ["answer", "message", "tasks", "error", "calls", "transcript", "usage", "checks", "changes", "context", "replay", "plans", "tokens", "cost", "ms", "model"] as const;
 
 export class RunStore {
   constructor(private readonly db: Db) {}

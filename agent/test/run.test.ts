@@ -14,15 +14,14 @@ const config = makeConfig({ appworldData: DATA });
 
 const final = (output: string, message: string): ["answer", string] => ["answer", `<output>${output}</output>\n<message>${message}</message>`];
 
-test("评测：执行 agent 做题 → 反思 → 答复里的 <output> 经评测适配器代交 → 官方判分；记录、费用、事件顺序", async () => {
+test("评测：执行 agent 做题 → 答复里的 <output> 经评测适配器代交 → 官方判分；记录、费用、事件顺序", async () => {
   const env = new FakeAppWorld();
   const pool = new EnvPool(["http://env:1"], env.fetch);
   const store = new RunStore(new MemoryDb());
   const agent = new FakeAgent([[
     ["tool", "execute", { code: "raise KeyError('x')" }],
     ["tool", "execute", { code: "apis.spotify.like_song(song_id=1)" }],
-    final("", "Liked."),                                          // 第一次答复 → 反思
-    final("", "I liked a song."),                                 // 反思后再答一次 → 结束
+    final("", "I liked a song."),                                 // 没有代码块 → 结束
     ["answer", "never reached"],
   ]]);
   const events: Array<Record<string, unknown>> = [];
@@ -30,16 +29,16 @@ test("评测：执行 agent 做题 → 反思 → 答复里的 <output> 经评�
     { emit: (e) => events.push(e), tag: "t" });
   assert.deepEqual(env.submits, [null]);                         // 不需要答案的题：代交 None，等同于 complete_task()
   assert.ok(rec.passed && rec.completed);
-  assert.deepEqual([rec.agent, rec.answer, rec.message, rec.steps], ["react+reflect", "I liked a song.", "I liked a song.", 4]);
+  assert.deepEqual([rec.agent, rec.answer, rec.message, rec.steps], ["react", "I liked a song.", "I liked a song.", 3]);
   assert.deepEqual([rec.tool_calls, rec.tool_errors, rec.checks_passed, rec.checks_total], [2, 1, 2, 2]);
   assert.deepEqual([rec.split, rec.scenario, rec.difficulty], ["dev", "aaa1111", 2]);
   // 执行 agent 的提示词：官方模板改了结束方式，最后一条是题目
   assert.ok(agent.seen[0].prompt.startsWith("Using these APIs, now generate code to solve the actual task:"));
   assert.ok(agent.seen[0].prompt.includes("My name is: Joyce Weav") && agent.seen[0].prompt.endsWith("Task: instruction of aaa1111_2\n\n"));
   assert.ok(agent.seen[0].preamble.startsWith("I am your supervisor") && agent.seen[0].preamble.includes("<output>23</output>"));
-  // 4 次模型调用，每次 ((1000-400)*1 + 400*0.1 + 50*2) / 1e6
-  assert.equal(rec.cost, (4 * 740) / 1e6);
-  assert.deepEqual(rec.tokens, { prompt: 4000, cache_read: 1600, output: 200 });
+  // 3 次模型调用，每次 ((1000-400)*1 + 400*0.1 + 50*2) / 1e6
+  assert.equal(rec.cost, (3 * 740) / 1e6);
+  assert.deepEqual(rec.tokens, { prompt: 3000, cache_read: 1200, output: 150 });
   assert.deepEqual((await store.list()).map((r) => r.run_id), [rec.run_id]);
   assert.equal((await store.latestByTask("t")).get(rec.task_id)?.passed, true);
   const saved = (await store.get(rec.run_id))!;
@@ -54,7 +53,7 @@ test("评测：执行 agent 做题 → 反思 → 答复里的 <output> 经评�
   assert.deepEqual(env.closed, ["aaa1111_2"]);
 });
 
-test("消融：--agent official 是官方 ReAct（代码里自己交卷，不经适配器）；--agent react 不反思", async () => {
+test("消融：--agent official 是官方 ReAct（代码里自己交卷，不经适配器）；--agent react 经适配器代交", async () => {
   const env = new FakeAppWorld();
   const pool = new EnvPool(["http://env:1"], env.fetch);
   const agent = new FakeAgent([[["tool", "execute", { code: "apis.spotify.like_song(song_id=1)" }],
@@ -107,7 +106,7 @@ test("对话：调度 agent 把要操作应用的事写成 <task> 交给执行 a
   const pool = new EnvPool(["http://env:1"], env.fetch);
   const agent = new FakeAgent([
     [["answer", "<task>Count the songs in my Spotify library.</task>"], ["answer", "你有 3 首歌。"]],      // 调度
-    [["tool", "execute", { code: "print(3)" }], final("3", "3 songs"), final("3", "You have 3 songs.")],    // 执行
+    [["tool", "execute", { code: "print(3)" }], final("3", "You have 3 songs.")],    // 执行
   ]);
   const events: Array<Record<string, unknown>> = [];
   const rec = await runTask({ config, pool, runner: agent.runner, store }, bank.get("aaa1111_1")!, MODEL,
@@ -115,11 +114,11 @@ test("对话：调度 agent 把要操作应用的事写成 <task> 交给执行 a
   assert.ok(agent.seen[0].system.includes("personal assistant of Joyce Weav") && agent.seen[0].prompt === "How many songs do I have?");
   assert.ok(agent.seen[1].prompt.endsWith("Task: Count the songs in my Spotify library.\n\n"));   // 执行 agent 只看到任务，看不到对话
   assert.deepEqual(env.retasks, ["Count the songs in my Spotify library."]);
-  assert.deepEqual(rec.tasks, [{ instruction: "Count the songs in my Spotify library.", output: "3", message: "You have 3 songs.", steps: 3, error: "" }]);
-  assert.deepEqual([rec.agent, rec.answer, rec.free, rec.instruction, rec.checks_total, rec.steps], ["orchestrator", "你有 3 首歌。", true, "How many songs do I have?", 0, 5]);
-  assert.equal(rec.calls[0].turn, 2);                             // 步号全局：调度第 1 步，执行 agent 第 2-4 步，调度第 5 步
+  assert.deepEqual(rec.tasks, [{ instruction: "Count the songs in my Spotify library.", output: "3", message: "You have 3 songs.", steps: 2, error: "" }]);
+  assert.deepEqual([rec.agent, rec.answer, rec.free, rec.instruction, rec.checks_total, rec.steps], ["orchestrator", "你有 3 首歌。", true, "How many songs do I have?", 0, 4]);
+  assert.equal(rec.calls[0].turn, 2);                             // 步号全局：调度第 1 步，执行 agent 第 2-3 步，调度第 4 步
   assert.deepEqual(rec.transcript.map((t: { agent: string }) => t.agent),
-    ["orchestrator", "orchestrator", "data", "data", "data", "data", "data", "data", "orchestrator", "orchestrator"]);
+    ["orchestrator", "orchestrator", "data", "data", "data", "data", "orchestrator", "orchestrator"]);
   assert.ok(!events.some((e) => e.type === "verify"));
   assert.deepEqual(env.submits, []);
   assert.deepEqual(rec.changes, []);

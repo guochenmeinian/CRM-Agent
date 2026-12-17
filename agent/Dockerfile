@@ -1,4 +1,4 @@
-# komo agent 服务（Node + TypeScript）：沙盒层（AppWorld 客户端）+ harness（pi）+ 存储 + HTTP API
+# appworld-lab agent 服务（Node + TypeScript）：沙盒层（AppWorld 客户端）+ harness（pi）+ 存储 + HTTP API
 FROM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./

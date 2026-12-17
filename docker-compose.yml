@@ -1,11 +1,11 @@
-# komo · 全栈编排：AppWorld 环境服务（代码执行沙盒，多副本）+ Postgres + Redis + agent 服务（TypeScript，基于 pi）+ Next.js 前端
-#                 + 可观测 Langfuse（profile obs，按需启动）
+# appworld-lab · 全栈编排：AppWorld 环境服务（代码执行沙盒，多副本）+ Postgres + agent 服务（TypeScript，基于 pi）+ Next.js 前端
+#                 + 可观测 Langfuse（profile obs，按需启动，含 Redis / ClickHouse / MinIO / Postgres）
 #
 #   cp .env.example .env        # 填 LLM_*（或 DEEPSEEK_API_KEY）
 #   make appworld-data          # 首次：下载 AppWorld 数据到 data/external/appworld（不进 git）
 #   docker compose up -d --build
 #   docker compose --profile obs up -d   # 加上 Langfuse
-name: komo
+name: appworld-lab
 
 # 模型 key 等配置：根目录 .env 必需；agent/.env（可选）里的同名变量覆盖它
 x-env-files: &env-files
@@ -59,12 +59,11 @@ services:
       timeout: 3s
       retries: 20
 
-  # 缓存：丢了也无所谓，不持久化
+  # Langfuse 的队列和缓存：丢了也无所谓，不持久化
   redis:
+    profiles: [obs]
     image: redis:7-alpine
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"   # 宿主机上跑 npm run dev / eval 时用
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -74,7 +73,7 @@ services:
   agent:
     build:
       context: ./agent
-    image: komo-agent:latest
+    image: appworld-lab-agent:latest
     restart: unless-stopped
     env_file: *env-files
     environment:
@@ -82,13 +81,12 @@ services:
       HOST: 0.0.0.0
       OA_DATA_DIR: /data
       DATABASE_URL: postgresql://oa:oa@db:5432/oa
-      REDIS_URL: redis://redis:6379
       # 追踪发到 Langfuse（key 来自 .env 的 LANGFUSE_PUBLIC_KEY / SECRET_KEY；没起 obs profile 时导出失败也不影响主流程）
       LANGFUSE_HOST: http://langfuse-web:3000
       LANGFUSE_UI: http://localhost:${LANGFUSE_HOST_PORT:-3100}
       # 和下面 Langfuse 首次启动建项目用的 key 一致；.env 里留空就用这对本地默认值，clone 下来不用配就有追踪
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-komo-local}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-komo-local}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-appworld-lab-local}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-appworld-lab-local}
       APPWORLD_URLS: http://appworld:9000
       APPWORLD_DATA: /data/external/appworld/data
     ports:
@@ -98,7 +96,6 @@ services:
     networks: [default, sandbox]
     depends_on:
       db: { condition: service_healthy }
-      redis: { condition: service_healthy }
       appworld: { condition: service_healthy }
 
   web:
@@ -106,7 +103,7 @@ services:
       context: ./web
       args:
         BACKEND_URL: http://agent:8000
-    image: komo-web:latest
+    image: appworld-lab-web:latest
     restart: unless-stopped
     environment:
       PORT: 3000
@@ -116,7 +113,7 @@ services:
 
   # ------------------------------------------------------------------ 可观测：Langfuse v3（按需启动）
   #   docker compose --profile obs up -d       界面 http://localhost:${LANGFUSE_HOST_PORT:-3100}
-  # 6 个组件里 Redis 复用上面那个（用 1 号库，我们的 key 在 0 号库），所以只多出 5 个容器：
+  # Langfuse v3 的 6 个组件（全部归属 profile obs）：
   #   langfuse-web     界面 + API（收 OTLP、收 score），写 Postgres、把原始事件丢进 MinIO 和队列
   #   langfuse-worker  从队列取事件，解析后批量写进 ClickHouse
   #   postgres         账号、项目、API key、prompt、score 配置等"元数据"
@@ -135,7 +132,7 @@ services:
       - "127.0.0.1:${LANGFUSE_HOST_PORT:-3100}:3000"
     environment: &lf-env
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/postgres
-      SALT: ${LANGFUSE_SALT:-komo-local-salt}
+      SALT: ${LANGFUSE_SALT:-appworld-lab-local-salt}
       ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
       TELEMETRY_ENABLED: "false"
       CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
@@ -159,17 +156,17 @@ services:
       LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
       REDIS_CONNECTION_STRING: redis://redis:6379/1
       NEXTAUTH_URL: http://localhost:${LANGFUSE_HOST_PORT:-3100}
-      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-komo-local-nextauth}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-appworld-lab-local-nextauth}
       # 首次启动自动建好组织、项目、API key 和登录账号（值在 .env 里），不用手点
-      LANGFUSE_INIT_ORG_ID: komo
-      LANGFUSE_INIT_ORG_NAME: komo
-      LANGFUSE_INIT_PROJECT_ID: komo
-      LANGFUSE_INIT_PROJECT_NAME: komo
-      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-komo-local}
-      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-komo-local}
-      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_ADMIN_EMAIL:-admin@komo.local}
+      LANGFUSE_INIT_ORG_ID: appworld-lab
+      LANGFUSE_INIT_ORG_NAME: appworld-lab
+      LANGFUSE_INIT_PROJECT_ID: appworld-lab
+      LANGFUSE_INIT_PROJECT_NAME: appworld-lab
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-appworld-lab-local}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-appworld-lab-local}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_ADMIN_EMAIL:-admin@appworld-lab.local}
       LANGFUSE_INIT_USER_NAME: admin
-      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:-komo-local}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:-appworld-lab-local}
 
   langfuse-worker:
     profiles: [obs]

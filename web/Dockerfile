@@ -1,4 +1,4 @@
-# komo 前端（Next.js standalone）
+# appworld-lab 前端（Next.js standalone）
 FROM node:24-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./

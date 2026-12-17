@@ -1,12 +1,11 @@
-.PHONY: help appworld-data appworld-local groundtruth dev up build ps down logs sh test typecheck eval doctor
+.PHONY: sets help appworld-data groundtruth dev up build ps down logs sh test typecheck eval doctor
 
 help:
-	@echo "komo · 常用命令"
+	@echo "appworld-lab · 常用命令"
 	@echo ""
 	@echo "准备"
 	@echo "  make appworld-data   装 AppWorld（uv 建 venv）并下载数据到 data/external/appworld（不进 git）"
-	@echo "  make appworld-local  本机起 4 个环境服务（9101–9104），宿主机上跑评测用"
-	@echo "  make groundtruth     不调模型：用标准解法跑 train + dev，确认沙盒和判分链路（需要环境服务）"
+	@echo "  make groundtruth     不调模型：用标准解法跑 train + dev，确认沙盒和判分链路"
 	@echo ""
 	@echo "开发 / 运行"
 	@echo "  make dev           全栈 + 源码挂载 + 热重载"
@@ -19,6 +18,8 @@ help:
 	@echo ""
 	@echo "评测（在 agent 容器里跑，结果写进 Postgres，网页“评测”页可看）"
 	@echo "  make eval SPLIT=dev N=15 M= A=   跑题 + AppWorld 单元测试判分（N 抽几道，0 = 全部；M 模型 id；A 执行 Agent 变体）"
+	@echo "  make eval SET=holdout A=         按固定分层题集评测：learn 30 / holdout 15 / test 60"
+	@echo "  make sets                        打印三套题集，不跑题"
 
 COMPOSE ?= docker compose
 COMPOSE_DEV = $(COMPOSE) -f docker-compose.yml -f docker-compose.dev.yml
@@ -27,8 +28,8 @@ SPLIT ?= dev
 N ?= 0
 M ?=
 A ?=
+SET ?=
 AW = data/external/appworld
-LOCAL_ENVS ?= http://localhost:9101,http://localhost:9102,http://localhost:9103,http://localhost:9104
 
 # ---------- 准备 ----------
 agent/node_modules:
@@ -40,11 +41,8 @@ appworld-data:
 	printf 'export APPWORLD_ROOT=%s\nexport APPWORLD_CACHE=%s/.cache\n' "$(CURDIR)/$(AW)" "$(CURDIR)/$(AW)" > $(AW)/env.sh
 	cd $(AW) && . ./env.sh && .venv/bin/appworld install && .venv/bin/appworld download data --root .
 
-appworld-local:
-	cd $(AW) && . ./env.sh && for p in 9101 9102 9103 9104; do .venv/bin/appworld serve environment --port $$p --no-show-usage & done; wait
-
-groundtruth: agent/node_modules
-	cd agent && APPWORLD_URLS=$${APPWORLD_URLS:-$(LOCAL_ENVS)} npm run groundtruth -- --split train,dev
+groundtruth:
+	$(COMPOSE) exec agent node dist/cli/groundtruth.js --split train,dev
 
 # ---------- 开发 / 运行 ----------
 dev:
@@ -80,4 +78,7 @@ doctor:
 
 # ---------- 评测 ----------
 eval:
-	$(COMPOSE) exec agent node dist/cli/eval.js --split $(SPLIT) --sample $(N) $(if $(M),--model $(M),) $(if $(A),--agent $(A),)
+	$(COMPOSE) exec agent node dist/cli/eval.js --split $(SPLIT) --sample $(N) $(if $(M),--model $(M),) $(if $(A),--agent $(A),) $(if $(SET),--set $(SET),)
+
+sets: agent/node_modules
+	cd agent && npx tsx src/cli/eval.ts --list

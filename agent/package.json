@@ -1,7 +1,7 @@
 {
-  "name": "komo-agent",
+  "name": "appworld-lab-agent",
   "version": "0.1.0",
-  "description": "komo agent 服务：沙盒层（AppWorld 环境服务）+ 代码 agent（pi）+ 存储 + HTTP API",
+  "description": "appworld-lab agent 服务：沙盒层（AppWorld 环境服务）+ 代码 agent（pi）+ 存储 + HTTP API",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
@@ -28,7 +28,6 @@
     "fflate": "^0.8.4",
     "hyparquet": "^1.34.3",
     "hyparquet-compressors": "^1.1.4",
-    "ioredis": "^6.1.1",
     "pg": "^8.23.1"
   },
   "devDependencies": {

@@ -6,7 +6,7 @@ import styles from "./ModelPicker.module.css";
 
 /* 模型切换：选择存在本地，随每次运行发给后端；后端不认识的模型会回到默认。 */
 
-const KEY = "komo.model";
+const KEY = "appworld-lab.model";
 
 export function useModelChoice() {
   const [models, setModels] = useState<ModelOption[]>([]);
@@ -28,7 +28,7 @@ export function useModelChoice() {
 const check = <svg className={styles.check} width="14" height="14" viewBox="0 0 14 14" aria-hidden><path d="m3 7.2 2.6 2.6L11 4.4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 
 /** 执行 agent 的变体（题目页用），同样存在本地 */
-const AGENT_KEY = "komo.agent";
+const AGENT_KEY = "appworld-lab.agent";
 export function useAgentChoice() {
   const [agent, setAgent] = useState<string>(AGENTS[0]);
   useEffect(() => {

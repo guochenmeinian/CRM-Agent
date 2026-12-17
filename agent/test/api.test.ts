@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { buildApp } from "../src/api/server.js";
 import { RunStore } from "../src/store/runs.js";
 import { MemoryDb } from "../src/store/db.js";
-import { MemoryKV } from "../src/store/kv.js";
 import { EnvPool } from "../src/sandbox/appworld/pool.js";
 import { AppWorldTasks } from "../src/sandbox/appworld/tasks.js";
 import { appworldData, FakeAgent, FakeAppWorld, makeConfig } from "./fakes.js";
@@ -18,7 +17,7 @@ function app(script = [[["tool", "execute", { code: "apis.spotify.like_song(song
   const db = new MemoryDb();
   lastRuns = new RunStore(db);
   return buildApp({ config, bank: new AppWorldTasks(data), pool: new EnvPool(["http://env:1", "http://127.0.0.1:9"], env.fetch),
-    runs: lastRuns, runner: agent.runner, db, kv: new MemoryKV() });
+    runs: lastRuns, runner: agent.runner, db });
 }
 
 const events = (body: string) => body.split("\n\n").filter((c) => c.startsWith("data: ") && c !== "data: [DONE]")

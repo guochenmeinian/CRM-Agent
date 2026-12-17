@@ -15,9 +15,16 @@ const ROLE: Record<string, string> = { user: "用户", assistant: "模型", tool
 const AGENT_ROLE: Record<string, Record<string, string>> = {
   orchestrator: { user: "用户", assistant: "调度", tool: "任务结果" },
   data: { user: "任务", assistant: "执行", tool: "输出" },
+  planner: { user: "任务", assistant: "规划", tool: "输出" },
 };
 
 function roleOf(m: TranscriptItem): string {
+  // plan：每个子 agent 标上自己的子任务 id，最后做修改的那个叫"最后"
+  if (m.agent === "sub") {
+    const who = m.sub === "final" ? "最后" : m.sub ?? "";
+    if (m.role === "user") return `${who} ${m.text?.startsWith("Your reply has no code block") ? "提醒" : "子任务"}`;
+    return `${who} ${m.role === "assistant" ? "执行" : "输出"}`;
+  }
   if (m.agent === "data" && m.role === "user") return m.text?.startsWith("Before you finish") ? "复核" : `任务${m.task ? ` ${m.task}` : ""}`;
   return (m.agent && AGENT_ROLE[m.agent]?.[m.role]) ?? ROLE[m.role] ?? m.role;
 }

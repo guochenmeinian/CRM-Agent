@@ -1,10 +1,10 @@
 /**
- * 反思（react+reflect）：第一次给出答复时，把题目和这件事开始以后改过的数据摆给模型，让它检查一遍再答。
- * 改动来自镜像的 /oa/changes（和官方判分同一套比对），减掉这件事开始前已有的。
+ * 这次改了哪些数据：镜像的 /oa/changes（和官方判分同一套比对）给出每张表的新增、修改、删除，
+ * 这里减掉某个时刻之前已有的改动，再压成每张表一行给模型看。核对 agent 用它对照题目检查改动范围。
  */
-import type { TableChange } from "../../../sandbox/appworld/client.js";
+import type { TableChange } from "./client.js";
 
-/** 这次改了哪些数据，给反思看：每张表一行，带几个行号 */
+/** 这次改了哪些数据，给模型看：每张表一行，带几个行号 */
 export function changesBrief(changes: TableChange[]): string {
   if (!changes.length) return "No data has been changed.";
   return changes.map((c) => {
@@ -42,14 +42,4 @@ export function changesSince(base: TableChange[], now: TableChange[]): TableChan
       out.push({ model: c.model, counts: { added: added.length, updated: updated.length, removed: removed.length }, added, updated, removed });
   }
   return out;
-}
-
-export function reflectMessage(instruction: string, changes: string): string {
-  return "Before you finish, check your work once.\n\n"
-    + `Task: ${instruction}\n\n`
-    + `Changes made to my data so far:\n${changes}\n\n`
-    + "- Did you do everything the task asks, and nothing else? Every change above should be one the task asked for.\n"
-    + "- If the task asks for an answer, did you go through all pages and is <output> only the value?\n"
-    + "- If the task only asks you to do something, <output> must be empty, even if you counted things along the way.\n"
-    + "If something is wrong or missing, fix it with code now. Otherwise reply again with your final <output> and <message>, without a code block; the message is about the result, not about this check.\n\n";
 }

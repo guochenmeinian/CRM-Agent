@@ -27,7 +27,7 @@ export type Check = { name: string; passed: boolean; detail?: string };
 export type Call = { seq: number; turn: number; tool: string; args: { code?: string } & Record<string, unknown>; ok: boolean; ms: number; result: string };
 export type Usage = { prompt: number; cache_read: number; output: number };
 export type TranscriptItem = { role: string; text?: string; toolCalls?: { name: string; args: unknown }[]; toolName?: string; isError?: boolean;
-  agent?: string; task?: number };
+  agent?: string; sub?: string; task?: number };
 export type TaskOutcome = { instruction: string; output: string; message: string; steps: number; error: string };
 
 export type RunSummary = {
@@ -171,10 +171,10 @@ export type Batch = {
 export type Batches = { splits: Record<Split, number>; envs: number; batches: Batch[] };
 export const getBatches = () => get<Batches>("/batches");
 /** 执行 agent 的变体（agent/src/harness/agents/index.ts），第一个是默认 */
-export const AGENTS = ["react+reflect", "react", "official"] as const;
+export const AGENTS = ["react", "plan", "official"] as const;
 export type AgentId = (typeof AGENTS)[number];
-export const AGENT_LABEL: Record<AgentId, string> = { "react+reflect": "ReAct + Reflect", react: "ReAct", official: "AppWorld ReAct" };
-/** 记录里的变体名 → 显示名；早先的批次没记变体，跑的是官方 ReAct */
+export const AGENT_LABEL: Record<AgentId, string> = { react: "ReAct", plan: "Plan", official: "AppWorld ReAct" };
+/** 记录里的变体名 → 显示名；早先的批次没记变体，跑的是官方 ReAct；已经去掉的变体（如 react+reflect）原样显示 */
 export const agentLabel = (a?: string | null) => AGENT_LABEL[(a ?? "official") as AgentId] ?? a ?? "";
 export const startBatch = (b: { model: string; split: Split; sample: number; agent: string }) =>
   send<{ tag: string }>("POST", "/batches", { ...b, model: b.model || undefined });

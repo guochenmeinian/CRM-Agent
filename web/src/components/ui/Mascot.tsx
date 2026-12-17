@@ -10,7 +10,7 @@ export type Mood = "idle" | "think" | "happy" | "sorry";
 
 export const KINDS = ["paper", "pebble", "bot", "slime"] as const;
 export type Kind = (typeof KINDS)[number];
-const KEY = "komo.mascot";
+const KEY = "appworld-lab.mascot";
 const subs = new Set<() => void>();
 
 function readKind(): Kind {

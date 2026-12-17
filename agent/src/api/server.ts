@@ -26,7 +26,6 @@ import { catalog, publicModel, resolveModel, type ModelOption } from "../models.
 import type { EnvPool } from "../sandbox/appworld/pool.js";
 import { isSplit, SPLITS, type AppWorldTask, type AppWorldTasks } from "../sandbox/appworld/tasks.js";
 import type { RunStore } from "../store/runs.js";
-import type { KV } from "../store/kv.js";
 import type { Db } from "../store/db.js";
 
 export interface AppDeps {
@@ -36,7 +35,6 @@ export interface AppDeps {
   runs: RunStore;
   runner: TurnRunner;
   db: Db;
-  kv: KV;
 }
 
 const ok = (data: unknown) => ({ code: 0, message: "ok", data });
@@ -88,7 +86,7 @@ function sse(reply: FastifyReply) {
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
-  const { config, bank, pool, runs, db, kv } = deps;
+  const { config, bank, pool, runs, db } = deps;
   const worldDb = new AppWorldDb(config.appworldData);
   const app = Fastify({ logger: false, bodyLimit: 32 * 1024 * 1024 });
   const API = "/api/v1";
@@ -119,10 +117,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   };
 
   app.get("/health", async () => {
-    let redis = config.redisUrl ? "up" : "memory", postgres = "up";
-    try { await kv.exists("oa:health"); } catch { redis = "down"; }
+    let postgres = "up";
     try { await db.listBatches(); } catch { postgres = "down"; }
-    return { status: "ok", llm: catalog(config).length > 0, tasks: bank.load().size, envs: pool.size, postgres, redis };
+    return { status: "ok", llm: catalog(config).length > 0, tasks: bank.load().size, envs: pool.size, postgres };
   });
 
   app.get(`${API}/models`, async () => {

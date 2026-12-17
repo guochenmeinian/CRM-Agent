@@ -36,6 +36,8 @@ export class AppWorldEpisode {
   emit: Emit | null = null;
   readonly started = Date.now();
   private seq = 0;
+  /** 代码执行排队：plan 的几个子 agent 同时跑时，同一个 IPython 一次只执行一段 */
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(readonly task: AppWorldTask, private readonly pool: EnvPool, readonly id: string) {}
 
@@ -86,7 +88,9 @@ export class AppWorldEpisode {
     if (name !== EXECUTE) result = { ok: false, text: `unknown tool: ${name}` };
     else {
       const code = typeof args.code === "string" ? args.code : "";
-      const out = await this.client!.execute(this.task.task_id, code);
+      const run = this.queue.then(() => this.client!.execute(this.task.task_id, code));
+      this.queue = run.catch(() => undefined);
+      const out = await run;
       const ok = !out.startsWith(FAILED);
       this.completed = await this.client!.completed(this.task.task_id);
       // 交卷了就结束这一轮（对话每一轮开始时都清掉了交卷状态，所以这里就是这一轮交的）

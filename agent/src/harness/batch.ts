@@ -13,6 +13,7 @@ import type { Config } from "../config.js";
 import { DEFAULT_AGENT, type AgentName } from "./agents/index.js";
 import { label, type ModelOption } from "../models.js";
 import type { EnvPool } from "../sandbox/appworld/pool.js";
+import { pickSet, SETS, type SetName } from "../sandbox/appworld/sets.js";
 import { sampleTasks, scenarioOf, type AppWorldTask, type AppWorldTasks, type Split } from "../sandbox/appworld/tasks.js";
 import { summary, type RunRecord, type RunStore } from "../store/runs.js";
 import type { Db } from "../store/db.js";
@@ -29,7 +30,8 @@ export interface BatchOpts {
   concurrency: number;
   tag?: string;
   resume?: boolean;        // 同一个 tag 下已经跑完（没出错）的题跳过
-  agent?: AgentName;       // 执行 agent 的变体，默认 react+reflect；official = 官方 ReAct 基线
+  agent?: AgentName;       // 执行 agent 的变体，默认 react；official = 官方 ReAct 基线
+  set?: SetName;           // 自我改进实验的固定题集（sets.ts）；给了就忽略 split / sample
 }
 
 export interface BatchDeps {
@@ -44,12 +46,12 @@ export interface BatchDeps {
 type Row = ReturnType<typeof summary>;
 
 export function batchTag(o: BatchOpts): string {
-  return o.tag || [label(o.model), o.agent && o.agent !== DEFAULT_AGENT ? o.agent.replace("+", "-") : "", o.split, o.sample ? `s${o.sample}` : ""].filter(Boolean).join("_");
+  return o.tag || [label(o.model), o.agent && o.agent !== DEFAULT_AGENT ? o.agent.replace("+", "-") : "", o.set ?? o.split, !o.set && o.sample ? `s${o.sample}` : ""].filter(Boolean).join("_");
 }
 
 export function batchTasks(bank: AppWorldTasks, o: BatchOpts): AppWorldTask[] {
-  let tasks = bank.list(o.split);
-  if (o.sample) tasks = sampleTasks(tasks, o.sample);
+  let tasks = o.set ? pickSet(bank, o.set) : bank.list(o.split);
+  if (o.sample && !o.set) tasks = sampleTasks(tasks, o.sample);
   if (o.limit) tasks = tasks.slice(0, o.limit);
   return tasks;
 }
@@ -113,7 +115,7 @@ export async function runBatch(deps: BatchDeps, o: BatchOpts, tasks = batchTasks
   let saving = Promise.resolve();
   const save = (status: "running" | "done") => {
     const rows = [...latest.values()].sort((x, y) => x.task_id.localeCompare(y.task_id));
-    const report = { tag, model: o.model.id, agent: o.agent ?? DEFAULT_AGENT, split: o.split, sample: o.sample || null, status, total: tasks.length,
+    const report = { tag, model: o.model.id, agent: o.agent ?? DEFAULT_AGENT, split: o.set ? SETS[o.set].split : o.split, set: o.set ?? null, sample: o.set ? null : o.sample || null, status, total: tasks.length,
       updated_at: new Date().toISOString(), wall_seconds: Math.round((Date.now() - t0) / 100) / 10, created_at: createdAt,
       summary: summarize(rows), tasks: rows };
     saving = saving.then(() => deps.db.saveBatch(tag, report)).catch((e) => console.error(`[batch] ${tag} 报告保存失败:`, e));

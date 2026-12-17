@@ -116,14 +116,7 @@ export const USAGE: Usage = { prompt: 1000, cache_read: 400, output: 50 };
 export function makeConfig(over: Partial<Config> = {}): Config {
   return { port: 0, host: "127.0.0.1", corsOrigins: [], dataDir: "/nonexistent", appworldData: "/nonexistent",
     appworldUrls: ["http://env-1:9000"], main: null, relay: null, defaultChatModel: "",
-    modelPrices: {}, maxSteps: 50, timeoutMs: 5000, databaseUrl: "", redisUrl: "", langfuse: null, langfuseUi: "", ...over };
-}
-
-/** 可以快进的时钟：测试里让 KV 的键过期 */
-export class Clock {
-  t = 1_000_000;
-  now = () => this.t;
-  advance(ms: number) { this.t += ms; }
+    modelPrices: {}, maxSteps: 50, timeoutMs: 5000, databaseUrl: "", langfuse: null, langfuseUi: "", ...over };
 }
 
 type Step = ["tool", string, Record<string, unknown>] | ["answer", string] | ["fail", string];

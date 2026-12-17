@@ -46,11 +46,15 @@ export class AppWorldClient {
     let res: Response;
     try {
       res = await this.http(`${this.url}${path}`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+        // 不复用连接：环境服务（uvicorn）5 秒关空闲连接，执行代码时事件循环被占住，关连接会拖到和下一个请求撞上，
+        // agent 这边就是 fetch failed (UND_ERR_SOCKET)。本机网络每次新建连接几乎没有开销
+        method: "POST", headers: { "content-type": "application/json", connection: "close" }, body: JSON.stringify(body),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (e) {
-      throw new AppWorldError(`${path}: ${e instanceof Error ? e.message : String(e)}`);
+      // fetch failed 本身不说原因，底层的连接错误（ECONNRESET、ECONNREFUSED、超时…）在 cause 里
+      const cause = (e as { cause?: { code?: string; message?: string } })?.cause;
+      throw new AppWorldError(`${path}: ${e instanceof Error ? e.message : String(e)}${cause ? ` (${cause.code ?? cause.message})` : ""}`);
     }
     const text = await res.text();
     if (!res.ok) throw new AppWorldError(`${path}: HTTP ${res.status} ${text.slice(0, 300)}`);

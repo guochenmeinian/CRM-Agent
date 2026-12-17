@@ -3,9 +3,9 @@
  *
  * 输入：提示词消息（最后一条是这次要做的事）、可选的 system prompt、多轮时上一轮结束时的完整上下文。
  * 模型每回一次（一步），交给调用方的 act 决定接下来怎么办——这是 agent 之间唯一不同的地方：
- *   官方 ReAct（agents/react.ts）  取代码块执行，输出作为下一条消息；交卷就停
- *   执行 agent（agents/data.ts）   有代码就执行；没代码就是最后的答复，先反思一次再停
- *   调度 agent（agents/orchestrator.ts） 回复里有 <task> 就交给执行 agent 去做，结果作为下一条消息；没有就是回复用户
+ *   官方 ReAct（agents/official/）       取代码块执行，输出作为下一条消息；交卷就停
+ *   执行 agent（agents/react/）          有代码就执行；没代码就是最后的答复
+ *   调度 agent（agents/orchestrator/）    回复里有 <task> 就交给执行 agent 去做，结果作为下一条消息；没有就是回复用户
  * act 可以改写这条回复在上下文里的样子（content），给出下一条用户消息（next），或者结束（done）。
  * 到 maxSteps 也停。采样、重试见 model.ts；消息格式转换见 messages.ts。
  */
