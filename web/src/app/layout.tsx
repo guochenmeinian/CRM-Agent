@@ -1,8 +1,16 @@
-import "./style.css";
-export const metadata = { title: "CRM Lab · B2B 工作台" };
-export default function Layout({ children }: { children: React.ReactNode }) {
+import type { Metadata } from "next";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: "CRMArena-Pro Baseline",
+  description: "Official Salesforce CRMArena-Pro Benchmark Evaluation & Sandbox Workbench",
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="zh-CN">
+    <html lang="en">
       <body>{children}</body>
     </html>
   );

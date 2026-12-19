@@ -6,13 +6,17 @@ dist/
 .next/
 out/
 
+# Python
+__pycache__/
+*.py[cod]
+
 # Env / secrets
 .env
 .env.local
 agent/.env
 *.pem
 
-# Local datasets and reports
+# Data / runtime (CRMArena-Pro datasets, SQLite snapshots, upstream clone & venv)
 data/
 *.log
 
@@ -20,3 +24,4 @@ data/
 .DS_Store
 .idea/
 .vscode/
+.claude/

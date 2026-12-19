@@ -1,21 +1,204 @@
+# crm-lab · 全栈编排：本地 SQLite + FTS5 沙盒（Salesforce CRMArena-Pro）+ Postgres + agent 服务（TypeScript，基于 pi）+ Next.js 前端
+#            + 可观测 Langfuse v3（profile obs，按需启动）
+#
+#   cp .env.example .env        # 填 LLM_*（或 DEEPSEEK_API_KEY）
+#   make crm-data               # 下载 CRMArena-Pro B2B 题库与 27 表结构，并构建本地 27 表种子库（make crm-sync 可同步完整 2.9 万行记录）
+#   docker compose up -d --build
 name: crm-lab
+
+# 模型 key 等配置：根目录 .env 必需；agent/.env（可选）里的同名变量覆盖它
+x-env-files: &env-files
+  - path: .env
+    required: true
+  - path: agent/.env
+    required: false
+
 services:
-  agent:
-    build: ./agent
+  # agent 的数据：评测记录、评测批次（表结构见 agent/src/store/db.ts）。和 Langfuse 的 postgres 分开
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
     environment:
-      CRM_SOURCE: ${CRM_SOURCE:-demo}
-      LLM_BASE_URL: ${LLM_BASE_URL:-}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-}
-      LANGFUSE_HOST: ${LANGFUSE_HOST:-}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
-    volumes:
-      - ./data/crm:/data/crm:ro
-  web:
-    build: ./web
-    depends_on:
-      agent:
-        condition: service_healthy
+      POSTGRES_USER: oa
+      POSTGRES_PASSWORD: oa
+      POSTGRES_DB: oa
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"      # 宿主机上跑 npm run dev / eval 时用
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oa"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Langfuse 的队列和缓存：丢了也无所谓，不持久化
+  redis:
+    profiles: [obs]
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  agent:
+    build:
+      context: ./agent
+    image: crm-lab-agent:latest
+    restart: unless-stopped
+    env_file: *env-files
+    environment:
+      PORT: 8000
+      HOST: 0.0.0.0
+      OA_DATA_DIR: /data
+      CRM_DATA: /data/crm
+      CRM_SOURCE: ${CRM_SOURCE:-auto}
+      DATABASE_URL: postgresql://oa:oa@db:5432/oa
+      LANGFUSE_HOST: http://langfuse-web:3000
+      LANGFUSE_UI: http://localhost:${LANGFUSE_HOST_PORT:-3100}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-crm-lab-local}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-crm-lab-local}
+    ports:
+      - "127.0.0.1:${AGENT_HOST_PORT:-8000}:8000"
+    volumes:
+      - ./data:/data
+    depends_on:
+      db: { condition: service_healthy }
+
+  web:
+    build:
+      context: ./web
+      args:
+        BACKEND_URL: http://agent:8000
+    image: crm-lab-web:latest
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:-3000}:3000"
+    depends_on: [agent]
+
+  # ------------------------------------------------------------------ 可观测：Langfuse v3（按需启动）
+  #   docker compose --profile obs up -d       界面 http://localhost:${LANGFUSE_HOST_PORT:-3100}
+  # Langfuse v3 的 6 个组件（全部归属 profile obs）：
+  #   langfuse-web     界面 + API（收 OTLP、收 score），写 Postgres、把原始事件丢进 MinIO 和队列
+  #   langfuse-worker  从队列取事件，解析后批量写进 ClickHouse
+  #   postgres         账号、项目、API key、prompt、score 配置等"元数据"
+  #   clickhouse       trace / observation / score 本体：列式库，适合按时间、模型、标签做聚合看板
+  #   minio            S3 兼容对象存储：原始事件先落这里，worker 处理失败可以重放
+  langfuse-web:
+    profiles: [obs]
+    image: langfuse/langfuse:3
+    restart: unless-stopped
+    depends_on: &lf-deps
+      postgres: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+      minio: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${LANGFUSE_HOST_PORT:-3100}:3000"
+    environment: &lf-env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/postgres
+      SALT: ${LANGFUSE_SALT:-crm-lab-local-salt}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      TELEMETRY_ENABLED: "false"
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: clickhouse
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: miniosecret
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+      LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: miniosecret
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+      REDIS_CONNECTION_STRING: redis://redis:6379/1
+      NEXTAUTH_URL: http://localhost:${LANGFUSE_HOST_PORT:-3100}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-crm-lab-local-nextauth}
+      # 首次启动自动建好组织、项目、API key 和登录账号（值在 .env 里），不用手点
+      LANGFUSE_INIT_ORG_ID: crm-lab
+      LANGFUSE_INIT_ORG_NAME: crm-lab
+      LANGFUSE_INIT_PROJECT_ID: crm-lab
+      LANGFUSE_INIT_PROJECT_NAME: crm-lab
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-crm-lab-local}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-crm-lab-local}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_ADMIN_EMAIL:-admin@crm-lab.local}
+      LANGFUSE_INIT_USER_NAME: admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:-crm-lab-local}
+
+  langfuse-worker:
+    profiles: [obs]
+    image: langfuse/langfuse-worker:3
+    restart: unless-stopped
+    depends_on: *lf-deps
+    environment: *lf-env
+
+  postgres:
+    profiles: [obs]
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - langfuse-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  clickhouse:
+    profiles: [obs]
+    image: clickhouse/clickhouse-server:25.3
+    restart: unless-stopped
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: clickhouse
+    volumes:
+      - langfuse-clickhouse:/var/lib/clickhouse
+      - langfuse-clickhouse-logs:/var/log/clickhouse-server
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  minio:
+    profiles: [obs]
+    image: cgr.dev/chainguard/minio:latest   # docker.io/minio/minio 被镜像源拒绝（403），用 Langfuse 官方 compose 里的这个
+    restart: unless-stopped
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: miniosecret
+    volumes:
+      - langfuse-minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  db-data:
+  langfuse-postgres:
+  langfuse-clickhouse:
+  langfuse-clickhouse-logs:
+  langfuse-minio:

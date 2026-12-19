@@ -1,23 +1,26 @@
-FROM node:24-alpine AS build
+FROM python:3.12-slim-bookworm AS python
+COPY requirements-react.txt /tmp/requirements-react.txt
+RUN pip install --no-cache-dir --disable-pip-version-check -r /tmp/requirements-react.txt
+
+RUN pip install --no-cache-dir tenacity==9.0.0 openai==1.78.1
+FROM node:24-bookworm-slim AS base
+COPY --from=python /usr/local/ /usr/local/
+RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-0 libexpat1 libgomp1 ca-certificates libffi8 libbz2-1.0 liblzma5 libreadline8 libuuid1 && rm -rf /var/lib/apt/lists/*
+RUN LITELLM_LOCAL_MODEL_COST_MAP=True python3 -c 'import sqlite3, simple_salesforce, pandas, litellm, together, tenacity'
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
+FROM base AS build
 COPY tsconfig.json tsconfig.test.json ./
+COPY scripts ./scripts
 COPY src ./src
 COPY test ./test
 RUN npm run build
 
-FROM node:24-alpine AS runtime
-WORKDIR /app
-ENV NODE_ENV=production \
-    HOST=0.0.0.0 \
-    PORT=8000 \
-    OA_DATA_DIR=/data
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+FROM base AS runtime
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8000 OA_DATA_DIR=/data
 COPY --from=build /app/dist ./dist
-RUN apk add --no-cache python3
-COPY crm.py ./
+COPY scripts ./scripts
 USER node
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=5 \

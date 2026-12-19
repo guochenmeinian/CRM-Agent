@@ -1,16 +1,14 @@
 /**
- * 配置：全部来自环境变量（compose 注入仓库根目录的 .env；本地 `npm run dev` 时由 index.ts 先读 ../.env）。
+ * 配置：全部来自环境变量（compose 注入仓库根目录的 .env；本地运行时先读 ../.env）。
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-/** 仓库根目录（agent/src 或 agent/dist 往上两级） */
+export const AGENT_ROOT = resolve(HERE, "..");
 export const REPO_ROOT = resolve(HERE, "..", "..");
 
-/** 读 KEY=VALUE 格式的 .env，不覆盖已有环境变量。只在本地直接跑时有用，compose 已经注入。
- *  先读的优先：agent/.env 覆盖根目录 .env，与 compose 的 env_file 顺序效果一致。 */
 export function loadDotenv(paths = [resolve(REPO_ROOT, "agent", ".env"), resolve(REPO_ROOT, ".env")]): void {
   for (const p of paths) {
     if (!existsSync(p)) continue;
@@ -28,7 +26,6 @@ function num(name: string, fallback: number): number {
   const n = v === undefined || v === "" ? NaN : Number(v);
   return Number.isFinite(n) ? n : fallback;
 }
-/** .env.example 里的占位 key 视为未配置（顺手从环境里删掉，pi-ai 按环境变量取 key 时就不会拿到它） */
 function key(name: string): string {
   const v = str(name).trim();
   if (v.toLowerCase().includes("xxxx") || ["sk-", "your-key", "changeme"].includes(v)) {
@@ -41,29 +38,28 @@ function key(name: string): string {
 export interface Config {
   port: number;
   host: string;
-  /** 数据根目录；容器里是 /data（compose 挂载 ./data） */
+  corsOrigins: string[];
   dataDir: string;
-  /** 主模型：LLM_*（任意 OpenAI 兼容端点）优先，否则 DEEPSEEK_* */
+  crmDir: string;
+  evalConcurrency: number;
   main: { provider: string; apiKey: string; baseUrl: string; model: string } | null;
-  /** 中转站：一个 key 下多家模型（CHAT_MODELS 列出） */
   relay: { apiKey: string; baseUrl: string; models: string[] } | null;
   defaultChatModel: string;
-  /** {"模型名": [未命中输入, 命中缓存输入, 输出]}，每百万 token */
   modelPrices: Record<string, [number, number, number]>;
-  maxSteps: number;
-  /** 单题墙钟上限（毫秒） */
   timeoutMs: number;
-  /** Langfuse（OTLP 追踪 + 判分）；三项都配了才开 */
+  databaseUrl: string;
   langfuse: { host: string; publicKey: string; secretKey: string } | null;
-  /** 浏览器能打开的 Langfuse 地址（容器里的 LANGFUSE_HOST 浏览器打不开）；空 = 用 LANGFUSE_HOST */
   langfuseUi: string;
 }
 
 function prices(raw: string): Config["modelPrices"] {
   try {
     const obj = JSON.parse(raw || "{}") as Record<string, unknown>;
-    return Object.fromEntries(Object.entries(obj).filter(([, v]) => Array.isArray(v) && v.length === 3)
-      .map(([k, v]) => [k, (v as unknown[]).map(Number) as [number, number, number]]));
+    return Object.fromEntries(
+      Object.entries(obj)
+        .filter(([, v]) => Array.isArray(v) && v.length === 3)
+        .map(([k, v]) => [k, (v as unknown[]).map(Number) as [number, number, number]]),
+    );
   } catch {
     return {};
   }
@@ -74,28 +70,50 @@ export function loadConfig(): Config {
   const dsKey = key("DEEPSEEK_API_KEY");
   const relayKey = key("RELAY_API_KEY");
   const main = llmKey
-    ? { provider: str("LLM_PROVIDER") || "openai-compatible", apiKey: llmKey, baseUrl: str("LLM_BASE_URL"),
-        model: str("LLM_MODEL") || str("DEEPSEEK_MODEL", "deepseek-v4-flash") }
+    ? {
+        provider: str("LLM_PROVIDER") || "openai-compatible",
+        apiKey: llmKey,
+        baseUrl: str("LLM_BASE_URL"),
+        model: str("LLM_MODEL") || str("DEEPSEEK_MODEL", "deepseek-chat"),
+      }
     : dsKey
-      ? { provider: "deepseek", apiKey: dsKey, baseUrl: str("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
-          model: str("DEEPSEEK_MODEL", "deepseek-v4-flash") }
+      ? {
+          provider: "deepseek",
+          apiKey: dsKey,
+          baseUrl: str("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
+          model: str("DEEPSEEK_MODEL", "deepseek-chat"),
+        }
       : null;
+  const dataDir = str("OA_DATA_DIR") || resolve(REPO_ROOT, "data");
   return {
     port: num("PORT", 8000),
-    host: str("HOST", "127.0.0.1"),
-    dataDir: str("OA_DATA_DIR") || resolve(REPO_ROOT, "data"),
+    host: str("HOST", "0.0.0.0"),
+    corsOrigins: str("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    dataDir,
+    crmDir: str("CRM_DATA") || resolve(dataDir, "crm"),
+    evalConcurrency: Math.max(1, num("CRM_CONCURRENCY", 4)),
     main,
     relay: relayKey
-      ? { apiKey: relayKey, baseUrl: str("RELAY_BASE_URL", "https://yunwu.ai/v1"),
-          models: str("CHAT_MODELS").split(",").map((s) => s.trim()).filter(Boolean) }
+      ? {
+          apiKey: relayKey,
+          baseUrl: str("RELAY_BASE_URL", "https://yunwu.ai/v1"),
+          models: str("CHAT_MODELS")
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        }
       : null,
     defaultChatModel: str("DEFAULT_CHAT_MODEL"),
     modelPrices: prices(str("MODEL_PRICES")),
-    maxSteps: num("AGENT_MAX_STEPS", 10),
-    timeoutMs: num("AGENT_TIMEOUT", 50) * 1000,
-    langfuse: str("LANGFUSE_HOST") && key("LANGFUSE_PUBLIC_KEY") && key("LANGFUSE_SECRET_KEY")
-      ? { host: str("LANGFUSE_HOST"), publicKey: key("LANGFUSE_PUBLIC_KEY"), secretKey: key("LANGFUSE_SECRET_KEY") }
-      : null,
+    timeoutMs: num("AGENT_TIMEOUT", 600) * 1000,
+    databaseUrl: str("DATABASE_URL"),
+    langfuse:
+      str("LANGFUSE_HOST") && key("LANGFUSE_PUBLIC_KEY") && key("LANGFUSE_SECRET_KEY")
+        ? { host: str("LANGFUSE_HOST"), publicKey: key("LANGFUSE_PUBLIC_KEY"), secretKey: key("LANGFUSE_SECRET_KEY") }
+        : null,
     langfuseUi: str("LANGFUSE_UI") || str("LANGFUSE_HOST"),
   };
 }

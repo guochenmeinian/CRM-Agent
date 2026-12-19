@@ -1,7 +1,7 @@
 {
-  "name": "crm-lab-agent",
+  "name": "crmarena-pro-baseline",
   "version": "0.1.0",
-  "description": "CRMArena-Pro B2B workspace",
+  "description": "Salesforce CRMArena-Pro official baseline runner & evaluation service",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
@@ -11,20 +11,22 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "doctor": "tsx src/doctor.ts",
+    "eval": "tsx src/cli/eval.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "0.84.2",
-    "@earendil-works/pi-ai": "0.84.2",
     "@opentelemetry/api": "~1.9.1",
     "@opentelemetry/exporter-trace-otlp-proto": "^0.223.2",
     "@opentelemetry/resources": "^2.12.1",
     "@opentelemetry/sdk-trace-base": "^2.12.1",
     "@opentelemetry/sdk-trace-node": "^2.12.1",
-    "fastify": "^5.0.0"
+    "fastify": "^5.0.0",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.19.0",
     "typescript": "^5.9.0"
   }
