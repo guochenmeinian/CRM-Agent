@@ -18,7 +18,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const upstream = join(REPO_ROOT, "data", "external", "CRMArena", "crm_sandbox", "agents", "chat_agent.py");
+  const upstream = join(REPO_ROOT, "data", "external", "CRMArena", "crm_sandbox", "env", "env.py");
   if (!existsSync(upstream)) {
     console.error(`[doctor] Missing upstream CRMArena source: ${upstream} (run make baseline-source)`);
     process.exit(1);

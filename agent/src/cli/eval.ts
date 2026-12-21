@@ -7,10 +7,12 @@
  *     npm run eval -- --org_type b2b --task_category lead_qualification --limit 5
  *     npm run eval -- --org_type b2b --interactive --per_category 1
  *     npm run eval -- --org_type b2b --task_category private_customer_information --privacy_aware_prompt
+ *     npm run eval -- --org_type b2b --task_category core12 --per_category 3 --extensions   # opt-in local tools
  */
 import { parseArgs } from "node:util";
 import { loadConfig, loadDotenv } from "../config.js";
 import { batchTag, batchTasks, runBatch, type summarize } from "../harness/batch.js";
+import { HARNESS } from "../harness/types.js";
 import { catalog, resolveModel } from "../models.js";
 import { initTracing, shutdownTracing } from "../obs/trace.js";
 import {
@@ -56,7 +58,7 @@ function printTable(s: ReturnType<typeof summarize>): void {
 
 function listDataset(crmDir: string): void {
   const bank = new CrmTasks(crmDir);
-  console.log("Official Salesforce/CRMArenaPro Splits:");
+  console.log("\nOfficial Salesforce/CRMArenaPro Splits:");
   for (const sp of SPLITS) {
     console.log(`  ${sp.padEnd(18)} ${String(bank.count(sp)).padStart(5)} tasks`);
   }
@@ -99,6 +101,7 @@ async function main(): Promise<void> {
       model: { type: "string", default: "" },
       tag: { type: "string", default: "" },
       resume: { type: "boolean", default: false },
+      extensions: { type: "boolean", default: false },
       list: { type: "boolean", default: false },
     },
   });
@@ -146,23 +149,25 @@ async function main(): Promise<void> {
     concurrency: Math.max(1, Number(values.concurrency) || config.evalConcurrency),
     tag: values.tag || undefined,
     resume: values.resume,
+    extensions: values.extensions,
   };
   const tasks = batchTasks(bank, opts);
   const tag = batchTag(opts);
   console.log(
-    `[eval] tag=${tag}  split=${split}  category=${opts.taskCategory}  eval_mode=${opts.evalMode}  privacy_aware=${opts.privacyAwarePrompt}  model=${model.id}  tasks=${tasks.length}`,
+    `[eval] tag=${tag}  harness=${HARNESS}${opts.extensions ? "+extensions" : ""}  split=${split}  category=${opts.taskCategory}  eval_mode=${opts.evalMode}  privacy_aware=${opts.privacyAwarePrompt}  model=${model.id}  tasks=${tasks.length}`,
   );
 
   const out = await runBatch({ config, bank, store, db }, opts, tasks, (done, total, r) => {
     const status = r.error ? "ERR" : `score=${Number(r.score ?? 0).toFixed(2)}`;
     console.log(
-      `  [${done}/${total}] ${r.task_id} ${status} steps=${r.steps} queries=${r.tool_calls} ${(r.ms / 1000).toFixed(1)}s ${r.task}`,
+      `  [${done}/${total}] ${r.task_id} ${status} steps=${r.steps} tools=${r.tool_calls} queries=${r.query_calls} ${(r.ms / 1000).toFixed(1)}s ${r.task}`,
     );
   });
 
   printTable(out.summary);
   await db.close();
   await shutdownTracing();
+  if (!out.rows.length || out.rows.some(row => row.error)) process.exitCode = 1;
 }
 
 void main().catch((e) => {

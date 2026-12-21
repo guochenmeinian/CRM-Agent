@@ -39,7 +39,6 @@ export default function ModelPicker({
   disabled,
   up = false,
   head = "Model",
-  stacked = false,
 }: {
   models: ModelOption[];
   value: string;
@@ -47,7 +46,6 @@ export default function ModelPicker({
   disabled?: boolean;
   up?: boolean;
   head?: string;
-  stacked?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -87,7 +85,7 @@ export default function ModelPicker({
         </svg>
       </button>
       {open && (
-        <div className={`${styles.menu} ${up ? styles.up : ""} ${stacked ? styles.stacked : ""}`} role="listbox" aria-label={head}>
+        <div className={`${styles.menu} ${up ? styles.up : ""}`} role="listbox" aria-label={head}>
           <small className={styles.menuHead}>{head}</small>
           {models.map((m) => (
             <button
@@ -105,7 +103,7 @@ export default function ModelPicker({
                 {m.label}
                 {m.default && <em>default</em>}
               </span>
-              {!stacked && <small>{m.vendor || m.provider}</small>}
+              <small>{m.vendor || m.provider}</small>
               {m.id === current.id && check}
             </button>
           ))}

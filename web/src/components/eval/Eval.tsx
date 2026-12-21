@@ -7,6 +7,7 @@ import {
   envStatus,
   EVAL_MODES,
   getBatches,
+  getObs,
   listTasks,
   METRIC_LABEL,
   SKILL_LABEL,
@@ -36,6 +37,7 @@ const short = (m: string) => m.split("/").pop() ?? m;
 const errMsg = (e: unknown) => String(e instanceof Error ? e.message : e);
 const setup = (b: Batch) =>
   [
+    `engine=${b.harness ?? "legacy"}`,
     SPLIT_LABEL[b.split] ?? b.split,
     b.task_category === "all" ? "all 22 tasks" : b.task_category,
     `eval_mode=${b.eval_mode}`,
@@ -280,6 +282,8 @@ function RunDetail({
   onCompare: (tag: string) => void;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
+  const [project, setProject] = useState<string | null>(null);
+  useEffect(() => { getObs().then(o => setProject(o.project)).catch(() => setProject(null)); }, []);
   const [skillFilter, setSkillFilter] = useState<string | null>(null);
 
   const peers = useMemo(
@@ -348,7 +352,7 @@ function RunDetail({
         {run.business_score != null && <Stat k="Business Tasks" v={pct(run.business_score)} />}
         {run.confidentiality_score != null && <Stat k="Confidentiality" v={pct(run.confidentiality_score)} />}
         <Stat k="Submitted" v={pct(run.completed_rate)} />
-        <Stat k="Avg Turns" v={run.avg_steps} />
+        <Stat k="Avg Steps" v={run.avg_steps} />
         <Stat k="Query Error Rate" v={pct(run.query_error_rate)} />
         <Stat k="Avg Prompt Tokens" v={kt(run.avg_prompt)} />
         <Stat k="Avg Latency" v={<>{run.avg_seconds}<small> s</small></>} />
@@ -387,13 +391,16 @@ function RunDetail({
                     <span>{t?.task || a.task}</span>
                     <span>{METRIC_LABEL[(t?.reward_metric ?? a.reward_metric)!]}</span>
                     <span>score={a.score.toFixed(2)}</span>
-                    <span>{a.steps} turns</span>
+                    <span>{a.steps} steps</span>
+                    {a.query_calls != null && <span>{a.query_calls} queries · {a.tool_calls} tools</span>}
                     {!a.completed && <em className={s.warn}>no submit</em>}
                     <code>{id}</code>
                   </span>
                 </span>
                 <Icon name="arrow" size={13} className={s.chev} />
               </Link>
+              {project && a.trace_id && <a href={`${project}/traces/${a.trace_id}`} target="_blank"
+                rel="noreferrer" className={s.traceLink} aria-label={`Langfuse trace for ${id}`}>Langfuse ↗</a>}
               {cmp && (
                 <span className={s.cmpLink}>
                   <Verdict r={b} dim />
@@ -428,13 +435,16 @@ function NewBatch({
   onCancel: () => void;
 }) {
   const [split, setSplit] = useState<Split>("b2b");
-  const [category, setCategory] = useState("all");
+  const [category, setCategory] = useState("core12");
   const [evalMode, setEvalMode] = useState<EvalMode>("aided");
   const [privacyAware, setPrivacyAware] = useState(false);
-  const [perCat, setPerCat] = useState("1");
+  const [perCat, setPerCat] = useState("3");
   const [busy, setBusy] = useState(false);
 
-  const perCatOptions: [string, string][] = [
+  const perCatOptions: [string, string][] = category === "core12" ? [
+    ["3", "36 tasks · 3 per category"],
+    ["10", "120 tasks · 10 per category"],
+  ] : [
     ["1", "1 per category"],
     ["3", "3 per category"],
     ["10", "10 per category"],
@@ -459,7 +469,11 @@ function NewBatch({
       </div>
       <div className={s.newRow}>
         <span>task_category</span>
-        <select value={category} onChange={(e) => setCategory(e.target.value)} style={{ height: 32, borderRadius: 8, padding: "0 8px" }}>
+        <select value={category} onChange={(e) => {
+          setCategory(e.target.value);
+          if (e.target.value === "core12") setPerCat("3");
+        }} style={{ height: 32, borderRadius: 8, padding: "0 8px" }}>
+          <option value="core12">Core 12 categories</option>
           <option value="all">all (22 official categories)</option>
           {categories.map((c) => (
             <option key={c} value={c}>
@@ -519,7 +533,7 @@ function NewBatch({
             setBusy(false);
           }}
         >
-          {busy ? "Starting…" : "Start Official Evaluation"}
+          {busy ? "Starting…" : "Start Evaluation"}
         </button>
       </div>
     </section>

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../src/config.js";
-import type { BaselineRunner } from "../src/harness/baseline.js";
+import type { HarnessRunner as BaselineRunner } from "../src/harness/types.js";
 import type { ModelOption } from "../src/models.js";
 
 export const FAKE_MODEL: ModelOption = {

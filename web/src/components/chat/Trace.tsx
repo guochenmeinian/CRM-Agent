@@ -32,13 +32,13 @@ export default function Trace({
   const cur = steps[steps.length - 1];
   if (!calls.length) return null;
   const label = done
-    ? `Executed ${calls.length} SOQL / SOSL ${calls.length === 1 ? "query" : "queries"}`
+    ? `Executed ${calls.length} ${calls.length === 1 ? "tool call" : "tool calls"}`
     : !cur
       ? "Connecting to Salesforce…"
       : cur.calls.some((c) => c.pending)
-        ? "Executing SOQL / SOSL query…"
+        ? "Running tool…"
         : !cur.done
-          ? "Reasoning (<thought>)…"
+          ? "Choosing next action…"
           : "Reading observation…";
   return (
     <section className={`${s.trace} ${open ? s.open : ""}`}>

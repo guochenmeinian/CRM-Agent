@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-import run_baseline
+from crm_env import Bridge
 
 os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
 from litellm import ModelResponse
@@ -11,15 +11,9 @@ from litellm import ModelResponse
 
 def check(interactive: bool, org_type: str = "b2b") -> None:
     user_replies = iter(["Hi", "Please check the task.", "###STOP###"])
-    expected_gt = "Authority" if org_type == "b2b" else None
-    replies = iter([
-        "<thought> Querying Lead record. </thought>\n<execute>SELECT Id FROM Lead LIMIT 1</execute>",
-        "<thought> Submitting answer. </thought>\n<respond>Authority</respond>",
-    ])
-    events = []
 
     def completion(**kwargs):
-        content = next(user_replies if kwargs["model"] == "gpt-4o-2024-08-06" else replies)
+        content = next(user_replies)
         response = ModelResponse(
             choices=[dict(message=dict(role="assistant", content=content))],
             usage=dict(prompt_tokens=20, completion_tokens=7),
@@ -27,14 +21,10 @@ def check(interactive: bool, org_type: str = "b2b") -> None:
         response._hidden_params["response_cost"] = 0.0
         return response
 
-    def capture(kind, **data):
-        events.append((kind, data))
-
-    with patch("simple_salesforce.Salesforce") as sf, patch("litellm.completion", completion), patch.object(
-        run_baseline, "send", capture
-    ):
+    with patch.dict(os.environ, {"CRM_JUDGE_MODEL": "gpt-4o-2024-08-06"}), patch("simple_salesforce.Salesforce") as sf, patch("litellm.completion", completion):
         sf.return_value.query_all.return_value = {"records": [{"Id": "00QWt0000089AekMAE"}]}
-        run_baseline.run(
+        bridge = Bridge()
+        opened = bridge.open(
             dict(
                 dir=str(Path(os.getenv("CRM_DATA", "data/crm"))),
                 org_type=org_type,
@@ -47,14 +37,13 @@ def check(interactive: bool, org_type: str = "b2b") -> None:
                 model="gpt-4o",
             )
         )
+        assert len(opened["schema"]) == 27
+        result = bridge.step(dict(action=dict(name="execute", content="SELECT Id FROM Lead LIMIT 1")))
+        assert result["rows"] is None and "00QWt0000089AekMAE" in result["observation"]
+        assert "ConvertedContactId" in opened["messages"][0]["content"]
         sf.return_value.query_all.assert_called_once()
-    kind, result = events[-1]
-    assert kind == "finish" and not result["error"]
-    assert result["answer"] == "Authority"
-    if expected_gt:
-        assert result["reward"] == 1
-    assert len(result["calls"]) == 1 and result["calls"][0]["ok"]
-    assert len(result["usage"]) == 2
+        final = bridge.step(dict(action=dict(name="respond", content="Authority")))
+        assert final["done"] and final["reward"] == 1
 
 
 if __name__ == "__main__":

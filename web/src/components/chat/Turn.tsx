@@ -76,7 +76,7 @@ export default function Turn({
     <article className={`${s.answer} ${r?.error ? s.answerError : ""}`}>
       <div className={s.answerHead}>
         {!done ? (
-          waiting && <span className={s.thinking}>Running ChatAgent…</span>
+          waiting && <span className={s.thinking}>Running CRM Agent…</span>
         ) : r.error ? (
           <span className={`${s.badge} ${s.badgeWarn}`}>
             <Icon name="alert" size={12} />
@@ -126,7 +126,7 @@ export default function Turn({
               {[
                 fmtMs(r.ms),
                 `${r.steps} turns`,
-                `${r.tool_calls} queries`,
+                `${r.tool_calls} tool calls`,
                 r.tokens ? `${num(r.tokens.prompt + r.tokens.output)} tokens` : "",
                 r.cost != null ? `$${r.cost.toFixed(4)}` : "",
               ]

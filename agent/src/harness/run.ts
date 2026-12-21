@@ -1,6 +1,6 @@
 /**
  * Execute a single official CRMArena-Pro task (or an interactive ad-hoc SOQL/SOSL session)
- * via upstream ChatAgent + ChatEnv / InteractiveChatEnv + official Evaluator.
+ * via LangGraph + ChatEnv / InteractiveChatEnv + official Evaluator. Free chat runs the same agent and prompt.
  */
 import { randomUUID } from "node:crypto";
 import type { Config } from "../config.js";
@@ -9,7 +9,9 @@ import { attrs, currentTraceId, fail, inSpan, postRewardScore, traceAttrs } from
 import type { CrmTask, EvalMode } from "../sandbox/crm/tasks.js";
 import type { Emit, ToolCall } from "../sandbox/types.js";
 import type { RunRecord, RunStore } from "../store/runs.js";
-import { runOfficialBaseline, type BaselineRunner, type FuzzyReward } from "./baseline.js";
+import { HARNESS } from "./types.js";
+import { runAgent } from "../agent/runner.js";
+import type { FuzzyReward, HarnessRunner } from "./types.js";
 
 export interface TranscriptItem {
   role: string;
@@ -24,6 +26,7 @@ export interface RunOpts {
   instruction?: string;
   parent?: RunRecord;
   id?: string;
+  extensions?: boolean;
 }
 
 export const freeInstruction = (task: CrmTask, instruction?: string) =>
@@ -40,7 +43,7 @@ export const errText = (e: unknown) => (e instanceof Error ? e.message : String(
 export interface RunDeps {
   config: Config;
   store?: RunStore;
-  exec?: BaselineRunner;
+  exec?: HarnessRunner;
 }
 
 export function scoreOfReward(reward: number | FuzzyReward | null | undefined): number {
@@ -51,6 +54,7 @@ export function scoreOfReward(reward: number | FuzzyReward | null | undefined): 
 }
 
 export function runTask(deps: RunDeps, task: CrmTask, model: ModelOption, o: RunOpts = {}): Promise<RunRecord> {
+  const harness = HARNESS;
   const opts = { ...o, id: o.id ?? randomUUID().replaceAll("-", "") };
   const evalMode: EvalMode = opts.evalMode ?? "aided";
   const privacyAwarePrompt = Boolean(opts.privacyAwarePrompt);
@@ -67,11 +71,13 @@ export function runTask(deps: RunDeps, task: CrmTask, model: ModelOption, o: Run
             : undefined,
       tags: [
         "crmarena-pro",
+        `harness:${harness}`,
         task.split,
         task.task,
         model.id,
         evalMode,
         privacyAwarePrompt ? "privacy_aware" : "",
+        opts.extensions ? "extensions" : "",
         opts.tag ?? "",
       ],
       input: freeInstruction(task, opts.instruction) || task.query,
@@ -85,6 +91,8 @@ export function runTask(deps: RunDeps, task: CrmTask, model: ModelOption, o: Run
         reward_metric: task.reward_metric,
         eval_mode: evalMode,
         privacy_aware_prompt: privacyAwarePrompt,
+        harness,
+        extensions: Boolean(opts.extensions),
       },
     }),
     async (span) => {
@@ -94,6 +102,12 @@ export function runTask(deps: RunDeps, task: CrmTask, model: ModelOption, o: Run
           "langfuse.trace.output": rec.answer || rec.error,
           "langfuse.trace.metadata.run_id": rec.run_id,
           "crmarena.score": rec.score,
+          "langfuse.observation.type": "agent",
+          "langfuse.trace.metadata.prompt_chars": rec.prompt?.length,
+          "langfuse.trace.metadata.steps": rec.steps,
+          "langfuse.trace.metadata.tools": rec.tool_calls,
+          "langfuse.trace.metadata.queries": rec.query_calls,
+          "langfuse.trace.metadata.query_errors": rec.query_errors,
         }),
       );
       if (rec.error) fail(span, rec.error);
@@ -114,7 +128,6 @@ async function runTaskInner(deps: RunDeps, task: CrmTask, model: ModelOption, op
   const usage: Usage[] = [];
   const calls: ToolCall[] = [];
   const transcript: TranscriptItem[] = [];
-  let context: unknown[] = [];
   let prompt = "";
   let answer = "";
   let parsedAnswer: string[] | null = null;
@@ -128,8 +141,9 @@ async function runTaskInner(deps: RunDeps, task: CrmTask, model: ModelOption, op
 
   try {
     notify({ type: "status", stage: "ready", org_type: task.org_type, ms: 0 });
-    const exec = deps.exec ?? runOfficialBaseline;
-    const prevHistory = Array.isArray(parent?.context) ? parent.context : [];
+    const exec = deps.exec ?? runAgent;
+    // Web runs form a thread (root run + follow-ups) that the checkpointer continues; batch runs need none.
+    const thread = opts.tag === "ui" ? (parent ? parent.thread || parent.run_id : runId) : undefined;
     const r = await exec(
       task,
       model,
@@ -139,7 +153,8 @@ async function runTaskInner(deps: RunDeps, task: CrmTask, model: ModelOption, op
         evalMode,
         privacyAwarePrompt,
         instruction: free,
-        history: prevHistory,
+        thread,
+        extensions: Boolean(opts.extensions),
       },
       notify,
     );
@@ -154,17 +169,8 @@ async function runTaskInner(deps: RunDeps, task: CrmTask, model: ModelOption, op
     completed = !error && Boolean(answer);
     calls.push(...r.calls);
 
-    const nonSystem = (r.traj ?? []).filter((m) => m.role !== "system");
-    for (const m of free ? nonSystem.slice(prevHistory.length) : nonSystem) {
-      transcript.push({ role: m.role, text: m.content });
-    }
-    if (free) {
-      context = [
-        ...prevHistory,
-        { role: "user", content: free },
-        { role: "assistant", content: `<thought> Responding to the user. </thought>\n<respond> ${answer} </respond>` },
-      ].slice(-14);
-    } else {
+    for (const m of r.traj ?? []) if (m.role !== "system") transcript.push({ role: m.role, text: m.content });
+    if (!free) {
       score = completed ? scoreOfReward(r.reward) : 0;
       notify({ type: "reward", reward: r.reward, score, parsed_answer: parsedAnswer });
     }
@@ -189,11 +195,15 @@ async function runTaskInner(deps: RunDeps, task: CrmTask, model: ModelOption, op
     reward_metric: task.reward_metric,
     eval_mode: evalMode,
     privacy_aware_prompt: privacyAwarePrompt,
+    harness: HARNESS,
+    extensions: Boolean(opts.extensions),
     model: model.id,
     tag: opts.tag ?? "",
     created_at: new Date().toISOString().slice(0, 19),
     ms: Date.now() - t0,
     steps,
+    query_calls: calls.filter(c => c.tool === "SOQL" || c.tool === "SOSL").length,
+    query_errors: calls.filter(c => !c.ok && (c.tool === "SOQL" || c.tool === "SOSL")).length,
     tool_calls: calls.length,
     tool_errors: calls.filter((c) => !c.ok).length,
     completed,
@@ -210,7 +220,6 @@ async function runTaskInner(deps: RunDeps, task: CrmTask, model: ModelOption, op
     query: free || task.query,
     answer,
     ...(agentInfo ? { agent_info: agentInfo } : {}),
-    ...(free ? { context } : {}),
     calls,
     usage,
     traj: transcript,
@@ -234,6 +243,8 @@ async function runTaskInner(deps: RunDeps, task: CrmTask, model: ModelOption, op
       reward_metric: record.reward_metric,
       eval_mode: record.eval_mode,
       privacy_aware_prompt: record.privacy_aware_prompt,
+      harness: record.harness,
+      extensions: record.extensions,
       model: record.model,
       score: record.score,
       reward: record.reward,

@@ -37,7 +37,13 @@ export default function Questions({
   const [q, search] = useState("");
   const [limit, more] = useState(25);
 
-  const rows = useMemo(() => tasks.filter((t) => t.split === split), [tasks, split]);
+  const [size, setSize] = useState<36 | 120 | 0 | null>(null);
+  const active = tasks.find(t => t.id === current);
+  const tier = size ?? (active && !active.core_rank ? 0 : (active?.core_rank ?? 0) > 36 ? 120 : 36);
+  const available = useMemo(() => tasks.filter(t => t.split === split), [tasks, split]);
+  const rows = useMemo(() => tier === 0 ? available : available
+    .filter(t => t.core_rank != null && t.core_rank <= tier)
+    .sort((a, b) => a.core_rank! - b.core_rank!), [available, tier]);
   const matched = rows.filter(
     (t) =>
       (!skill || skill === t.skill)
@@ -78,12 +84,25 @@ export default function Questions({
             </button>
           ))}
         </div>
+        <div className={s.options} role="group" aria-label="Evaluation set">
+          {([36, 120, 0] as const).map(n => (
+            <button key={n} aria-pressed={tier === n} onClick={() => {
+              setSize(n);
+              filter(null);
+              select("");
+              search("");
+              more(25);
+            }}>
+              {n === 36 ? "Core 36 · 12 × 3" : n === 120 ? "Core 120 · 12 × 10" : `Full split · ${available.length}`}
+            </button>
+          ))}
+        </div>
       </div>
       <div className={s.explain}>
         <strong>{split.endsWith("_interactive") ? "InteractiveChatEnv (Multi-Turn)" : "ChatEnv (Single-Turn)"}</strong>
         {split.endsWith("_interactive")
           ? "LLMUserSimulationEnv reveals task requirements incrementally based on user persona until ###STOP###."
-          : "Full task query and metadata provided upfront; ChatAgent queries Salesforce via SOQL/SOSL and submits via <respond>."}
+          : "Full task query and metadata provided upfront; CRM Agent queries Salesforce via SOQL/SOSL and submits via <respond>."}
       </div>
       <div className={s.chart}>
         <div>
@@ -122,7 +141,7 @@ export default function Questions({
             more(25);
           }}
         >
-          <option value="">All 22 task categories</option>
+          <option value="">All {types.length} task categories</option>
           {types.map((c) => (
             <option key={c} value={c}>
               {c}
@@ -136,7 +155,7 @@ export default function Questions({
       {matched.slice(0, limit).map((t) => (
         <button className={s.row} key={t.id} aria-pressed={current === t.id} onClick={() => onPick(t.id)}>
           <small>
-            idx={t.idx} ({t.id})　·　{t.task}　·　{t.agent_type}　·　{METRIC_LABEL[t.reward_metric]}
+            {t.core_rank ? `#${t.core_rank} · ` : ""}idx={t.idx} ({t.id})　·　{t.task}　·　{t.agent_type}　·　{METRIC_LABEL[t.reward_metric]}
             {t.last_run ? `　·　score=${t.last_run.score.toFixed(2)}` : ""}
           </small>
           <span>{t.query}</span>

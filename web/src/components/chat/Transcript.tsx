@@ -8,7 +8,7 @@ import Icon from "../ui/Icon";
 import s from "./Transcript.module.css";
 
 function roleOf(m: TranscriptItem): string {
-  if (m.role === "assistant") return "ChatAgent";
+  if (m.role === "assistant") return "CRM Agent";
   if (m.role === "user") {
     if (m.text.startsWith("Salesforce instance output:")) return "Salesforce Observation";
     if (m.text.startsWith("Invalid output format!")) return "Format Reminder";
@@ -34,7 +34,11 @@ function Item({ m, n }: { m: TranscriptItem; n: number }) {
 
 export default function Transcript({ turns, focus, onClose }: { turns: RunRecord[]; focus?: string; onClose: () => void }) {
   const total = turns.reduce((a, t) => a + (t.traj?.length ?? 0), 0);
-  const preamble = turns.find((t) => t.prompt)?.prompt;
+  const source = turns.find(t => t.prompt);
+  const preamble = source?.prompt;
+  const official = source?.harness === "crmarena-react" || source?.harness === "langgraph-react-baseline-v1";
+  const promptSource = official ? `CRMArena-Pro ReAct · 1bc73aa${source?.extensions ? " + extensions" : ""}`
+    : source?.free ? "CRM free chat · legacy" : source?.harness === "langgraph-react" ? "Custom · legacy" : "Recorded";
   const models = [...new Set(turns.map((t) => t.model))].join(", ");
   const tokens = turns.reduce((a, t) => a + (t.tokens ? t.tokens.prompt + t.tokens.output : 0), 0);
   const cost = turns.reduce((a, t) => a + (t.cost ?? 0), 0);
@@ -59,15 +63,15 @@ export default function Transcript({ turns, focus, onClose }: { turns: RunRecord
           <Icon name="layers" size={18} />
         </span>
       }
-      title="Official Trajectory (traj)"
+      title="Agent trajectory"
       sub={[turns.length > 1 ? `${turns.length} runs` : "", `${total} messages`, models, `${num(tokens)} tokens`, cost > 0 ? `$${cost.toFixed(4)}` : ""]
         .filter(Boolean)
         .join(" · ")}
     >
       <div ref={box}>
         {preamble && (
-          <Fold title="System Prompt (crm_sandbox/agents/prompts.py)" hint={`${num(preamble.length)} chars`}>
-            <Pre text={preamble} max={4000} />
+          <Fold title={`System Prompt · ${promptSource}`} hint={`${num(preamble.length)} chars`}>
+            <Pre text={preamble} max={preamble.length} />
           </Fold>
         )}
         {turns.map((t, k) => (

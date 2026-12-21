@@ -1,9 +1,10 @@
-# crm-lab · 全栈编排：本地 SQLite + FTS5 沙盒（Salesforce CRMArena-Pro）+ Postgres + agent 服务（TypeScript，基于 pi）+ Next.js 前端
+# CRMArena-Pro 官方基线 · 全栈编排：agent（Fastify API + 上游 Python 基线进程）+ Next.js 前端 + Postgres
 #            + 可观测 Langfuse v3（profile obs，按需启动）
 #
-#   cp .env.example .env        # 填 LLM_*（或 DEEPSEEK_API_KEY）
-#   make crm-data               # 下载 CRMArena-Pro B2B 题库与 27 表结构，并构建本地 27 表种子库（make crm-sync 可同步完整 2.9 万行记录）
-#   docker compose up -d --build
+#   cp .env.example .env        # 填 LLM_*（或 DEEPSEEK_API_KEY / RELAY_*）
+#   make baseline-install && make crm-sync   # 拉上游代码、下载 4 个划分题库、构建只读浏览快照
+#   make up                     # = docker compose up -d --build
+# compose 项目名、镜像名和 Postgres 账号沿用 crm-lab / oa，改名会让已有数据卷失效。
 name: crm-lab
 
 # 模型 key 等配置：根目录 .env 必需；agent/.env（可选）里的同名变量覆盖它
@@ -54,7 +55,6 @@ services:
       HOST: 0.0.0.0
       OA_DATA_DIR: /data
       CRM_DATA: /data/crm
-      CRM_SOURCE: ${CRM_SOURCE:-auto}
       DATABASE_URL: postgresql://oa:oa@db:5432/oa
       LANGFUSE_HOST: http://langfuse-web:3000
       LANGFUSE_UI: http://localhost:${LANGFUSE_HOST_PORT:-3100}

@@ -26,6 +26,7 @@ test("Official CRMArena-Pro runner & continuous F1 / exact_match / privacy_rejec
     evalMode: "aided",
     privacyAwarePrompt: false,
   });
+  assert.equal(rec.harness, "crmarena-react");
   assert.equal(rec.score, 1);
   assert.equal(rec.answer, "Authority");
   assert.equal(rec.tool_calls, 1);
@@ -49,4 +50,27 @@ test("All 4 official Salesforce/CRMArenaPro splits loaded (8,560 tasks)", () => 
     assert.equal(bank.count(sp), 2140);
   }
   assert.equal(bank.load().size, 8560);
+});
+
+test("Core 12 selects nested, balanced batches across all four splits", async t => {
+  const { CORE12, batchTasks } = await import("../src/harness/batch.js");
+  const dir = resolve(REPO_ROOT, "data", "crm");
+  if (!existsSync(resolve(dir, "tasks_b2b.json"))) return t.skip("dataset unavailable");
+  const bank = new CrmTasks(dir);
+  for (const split of SPLITS) {
+    const options = { split, model: FAKE_MODEL, concurrency: 1, taskCategory: "core12" };
+    const small = batchTasks(bank, { ...options, limitPerCategory: 3 });
+    const large = batchTasks(bank, { ...options, limitPerCategory: 10 });
+    assert.equal(small.length, 36);
+    assert.equal(large.length, 120);
+    assert.equal(new Set(large.map(q => q.id)).size, 120);
+    assert.ok(large.every(q => q.split === split));
+    assert.deepEqual(small, large.slice(0, 36));
+    assert.deepEqual(batchTasks(bank, { ...options, limit: 1 }), small.slice(0, 1));
+    for (const category of CORE12) {
+      assert.equal(small.filter(q => q.task === category).length, 3);
+      assert.equal(large.filter(q => q.task === category).length, 10);
+    }
+    assert.throws(() => batchTasks(bank, { ...options, limitPerCategory: 4 }));
+  }
 });

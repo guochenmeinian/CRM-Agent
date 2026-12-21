@@ -1,7 +1,7 @@
 {
   "name": "crmarena-pro-baseline",
   "version": "0.1.0",
-  "description": "Salesforce CRMArena-Pro official baseline runner & evaluation service",
+  "description": "LangGraph CRM Agent and CRMArena-Pro evaluation service",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
@@ -16,13 +16,17 @@
     "eval": "tsx src/cli/eval.ts"
   },
   "dependencies": {
+    "@langchain/core": "^1.5.6",
+    "@langchain/langgraph": "^1.8.1",
+    "@langchain/langgraph-checkpoint-postgres": "^1.2.0",
     "@opentelemetry/api": "~1.9.1",
     "@opentelemetry/exporter-trace-otlp-proto": "^0.223.2",
     "@opentelemetry/resources": "^2.12.1",
     "@opentelemetry/sdk-trace-base": "^2.12.1",
     "@opentelemetry/sdk-trace-node": "^2.12.1",
     "fastify": "^5.0.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

@@ -51,6 +51,7 @@ export type LastRun = {
 };
 
 export type TaskRow = {
+  core_rank: number | null;
   id: string;
   idx: number;
   split: Split;
@@ -103,6 +104,8 @@ export type TranscriptItem = {
 export type Row = Record<string, unknown>;
 
 export type RunSummary = {
+  harness?: string;
+  extensions?: boolean | null;
   run_id: string;
   task_id: string;
   idx: number;
@@ -185,6 +188,7 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const listModels = () => get<ModelOption[]>("/models");
+
 export const listTasks = (split?: Split, q?: string) => {
   const sp = new URLSearchParams();
   if (split) sp.set("split", split);
@@ -286,6 +290,9 @@ export const streamRun = (
   );
 
 export type BatchTask = {
+  trace_id?: string | null;
+  query_calls?: number | null;
+  tool_calls?: number | null;
   score: number;
   reward: number | FuzzyReward | null;
   run_id: string;
@@ -298,6 +305,7 @@ export type BatchTask = {
 
 export type Batch = {
   tag: string;
+  harness: string;
   model: string;
   split: Split;
   task_category: string;

@@ -1,13 +1,15 @@
 /**
- * Official CRMArena-Pro Baseline HTTP API.
+ * HTTP API: tasks, runs (SSE), threads, batches and the read-only snapshot browser.
  */
+import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { Config } from "../config.js";
-import type { BaselineRunner } from "../harness/baseline.js";
-import { batchTag, runBatch, STALE_MS } from "../harness/batch.js";
+import type { HarnessRunner } from "../harness/types.js";
+import { batchTasks, batchTag, runBatch, STALE_MS } from "../harness/batch.js";
 import { runTask } from "../harness/run.js";
 import { catalog, publicModel, resolveModel, type ModelOption } from "../models.js";
 import { langfuseProject } from "../obs/trace.js";
+import { coreRank } from "../sandbox/crm/core12.js";
 import type { CrmSqlite } from "../sandbox/crm/sqlite.js";
 import {
   EVAL_MODES,
@@ -31,7 +33,9 @@ export interface AppDeps {
   sqlite: CrmSqlite;
   runs: RunStore;
   db: Db;
-  exec?: BaselineRunner;
+  exec?: HarnessRunner;
+  /** Saved graph state of web threads; deleted together with the thread. */
+  checkpointer?: BaseCheckpointSaver;
 }
 
 const ok = (data: unknown) => ({ code: 0, message: "ok", data });
@@ -57,6 +61,8 @@ async function batches(db: Db) {
     const all = r.summary?.overall ?? {};
     out.push({
       tag: r.tag,
+      harness: r.harness ?? "legacy",
+      extensions: Boolean(r.extensions),
       model: r.model,
       split: r.split,
       task_category: r.task_category ?? "all",
@@ -100,6 +106,9 @@ async function batches(db: Db) {
             score: Number(x.score) || 0,
             reward: x.reward ?? null,
             run_id: x.run_id,
+            trace_id: x.trace_id || null,
+            query_calls: x.query_calls ?? null,
+            tool_calls: x.tool_calls ?? null,
             error: !!x.error,
             steps: x.steps ?? 0,
             completed: !!x.completed,
@@ -135,7 +144,7 @@ function sse(reply: FastifyReply) {
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
-  const { config, bank, sqlite, runs, db, exec } = deps;
+  const { config, bank, sqlite, runs, db, exec, checkpointer } = deps;
   const app = Fastify({ logger: false, bodyLimit: 32 * 1024 * 1024 });
   const API = "/api/v1";
 
@@ -186,6 +195,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return ok(catalog(config).map((m) => publicModel(m, m.id === def?.id)));
   });
 
+
   app.get(`${API}/obs`, async () => {
     const pid = config.langfuse && config.langfuseUi ? await langfuseProject() : null;
     const project = pid ? `${config.langfuseUi.replace(/\/$/, "")}/project/${pid}` : null;
@@ -220,6 +230,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         return {
           id: t.id,
           idx: t.idx,
+          core_rank: coreRank(t),
           split: t.split,
           org_type: t.org_type,
           interactive: t.interactive,
@@ -287,6 +298,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       privacy_aware_prompt?: boolean;
       limit_per_category?: number;
       limit?: number;
+      extensions?: boolean;
     };
   }>(`${API}/batches`, async (req) => {
     const b = req.body ?? {};
@@ -302,11 +314,17 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       limitPerCategory: Math.max(0, Number(b.limit_per_category) || 0),
       limit: Math.max(0, Number(b.limit) || 0),
       concurrency: config.evalConcurrency,
+      extensions: Boolean(b.extensions),
     };
+    if (opts.taskCategory === "core12") {
+      opts.limitPerCategory ||= 3;
+      if (![3, 10].includes(opts.limitPerCategory)) throw new HttpError(400, "core12 每类仅支持 3 或 10 题");
+    }
+    const selected = batchTasks(bank, opts);
     const tag = `${batchTag(opts)}_${new Date().toISOString().slice(5, 16).replace(/[-T:]/g, "")}`;
     if (live.has(tag)) throw new HttpError(409, "该批次已在运行中");
     live.add(tag);
-    void runBatch({ config, bank, store: runs, db, exec }, { ...opts, tag })
+    void runBatch({ config, bank, store: runs, db, exec }, { ...opts, tag }, selected)
       .catch((e) => console.error(`[batch] ${tag} failed:`, e))
       .finally(() => live.delete(tag));
     return ok({ tag });
@@ -322,6 +340,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       privacy_aware_prompt?: boolean;
       instruction?: string;
       parent?: string;
+      extensions?: boolean;
     };
   }>(`${API}/runs/stream`, async (req, reply) => {
     const b = req.body ?? {};
@@ -343,6 +362,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         evalMode,
         privacyAwarePrompt: Boolean(b.privacy_aware_prompt),
         instruction: b.instruction,
+        extensions: parent ? Boolean(parent.extensions) : Boolean(b.extensions),
         ...(parent ? { parent } : {}),
       },
     ).finally(out.end);
@@ -365,6 +385,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (!r) throw new HttpError(404, "run not found");
     if (r.tag !== "ui") throw new HttpError(400, "批量评测记录不能在此删除");
     const tid = String(r.thread || r.run_id);
+    await checkpointer?.deleteThread(tid);
     return runs.deleteThread(tid);
   };
 

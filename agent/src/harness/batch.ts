@@ -7,10 +7,11 @@
  */
 import type { Config } from "../config.js";
 import { label, type ModelOption } from "../models.js";
+import { coreTasks } from "../sandbox/crm/core12.js";
 import { filterTasks, type CrmTask, type CrmTasks, type EvalMode, type Split } from "../sandbox/crm/tasks.js";
 import type { Db } from "../store/db.js";
 import { summary, type RunRecord, type RunStore } from "../store/runs.js";
-import type { BaselineRunner } from "./baseline.js";
+import { HARNESS, type HarnessRunner } from "./types.js";
 import { runTask } from "./run.js";
 
 export const STALE_MS = 30 * 60_000;
@@ -26,6 +27,7 @@ export interface BatchOpts {
   concurrency: number;
   tag?: string;
   resume?: boolean;
+  extensions?: boolean;
 }
 
 export interface BatchDeps {
@@ -33,7 +35,7 @@ export interface BatchDeps {
   bank: CrmTasks;
   store: RunStore;
   db: Db;
-  exec?: BaselineRunner;
+  exec?: HarnessRunner;
 }
 
 type Row = ReturnType<typeof summary>;
@@ -42,6 +44,8 @@ export function batchTag(o: BatchOpts): string {
   if (o.tag) return o.tag;
   const cat = o.taskCategory && o.taskCategory !== "all" ? o.taskCategory.replaceAll(",", "-") : "all";
   return [
+    HARNESS,
+    o.extensions ? "ext" : "",
     label(o.model),
     o.split,
     cat,
@@ -54,7 +58,12 @@ export function batchTag(o: BatchOpts): string {
     .join("_");
 }
 
+export { CORE12 } from "../sandbox/crm/core12.js";
+
 export function batchTasks(bank: CrmTasks, o: BatchOpts): CrmTask[] {
+  if (o.taskCategory === "core12") {
+    return filterTasks(coreTasks(bank.list(o.split), o.limitPerCategory || 3), { limit: o.limit });
+  }
   return filterTasks(bank.list(o.split), {
     taskCategory: o.taskCategory,
     limitPerCategory: o.limitPerCategory,
@@ -66,7 +75,7 @@ export function aggregate(rows: Row[]) {
   const n = rows.length;
   if (!n) return { n: 0, score: 0 } as const;
   const sum = (f: (r: Row) => number) => rows.reduce((a, r) => a + f(r), 0);
-  const calls = sum((r) => Number(r.tool_calls) || 0);
+  const calls = sum((r) => Number(r.query_calls ?? r.tool_calls) || 0);
   const costs = rows.map((r) => r.cost).filter((c): c is number => typeof c === "number");
   const round = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
 
@@ -82,7 +91,7 @@ export function aggregate(rows: Row[]) {
       : null,
     completed_rate: round(sum((r) => (r.completed ? 1 : 0)) / n, 4),
     avg_steps: round(sum((r) => Number(r.steps) || 0) / n, 2),
-    query_error_rate: round(sum((r) => Number(r.tool_errors) || 0) / Math.max(1, calls), 4),
+    query_error_rate: round(sum((r) => Number(r.query_errors ?? r.tool_errors) || 0) / Math.max(1, calls), 4),
     run_errors: rows.filter((r) => r.error).length,
     avg_seconds: round(sum((r) => Number(r.ms) || 0) / n / 1000, 1),
     tokens: Object.fromEntries(["prompt", "cache_read", "output"].map((k) => [k, sum((r) => (r.tokens as any)?.[k] ?? 0)])),
@@ -130,6 +139,7 @@ export async function runBatch(
   const t0 = Date.now();
   const evalMode: EvalMode = o.evalMode ?? "aided";
   const privacyAwarePrompt = Boolean(o.privacyAwarePrompt);
+  const harness = HARNESS;
 
   const done = new Map<string, Row>();
   if (o.resume) {
@@ -142,6 +152,8 @@ export async function runBatch(
     const wallSeconds = Math.round((Date.now() - t0) / 100) / 10;
     await deps.db.saveBatch(tag, {
       tag,
+      harness,
+      extensions: Boolean(o.extensions),
       model: o.model.id,
       split: o.split,
       task_category: o.taskCategory || "all",
@@ -167,7 +179,7 @@ export async function runBatch(
       { config: deps.config, store: deps.store, exec: deps.exec },
       task,
       o.model,
-      { tag, evalMode, privacyAwarePrompt },
+      { tag, evalMode, privacyAwarePrompt, extensions: o.extensions },
     );
     done.set(task.id, summary(rec));
     await persist("running").catch(() => undefined);

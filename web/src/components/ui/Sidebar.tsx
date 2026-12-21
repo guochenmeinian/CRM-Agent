@@ -33,7 +33,7 @@ export default function Sidebar({
           <div className={styles.account} style={{ cursor: "default" }}>
             <span className={styles.accountText}>
               <b>CRMArena-Pro</b>
-              <small>Salesforce AI Research · Baseline</small>
+              <small>LangGraph · ReAct</small>
             </span>
           </div>
           {servers.length > 0 && (

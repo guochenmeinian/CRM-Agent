@@ -9,6 +9,10 @@ import styles from "./Steps.module.css";
 export type LiveCall = Pick<Call, "seq" | "tool" | "args" | "ok" | "ms" | "result"> & { pending?: boolean };
 
 const TOOL_LABEL: Record<string, string> = {
+  describe_objects: "Inspect schema",
+  compute: "Compute",
+  load_skill: "Load skill",
+  read_result: "Read result",
   SOQL: "Salesforce SOQL Query",
   SOSL: "Salesforce SOSL Search",
   salesforce: "Salesforce Query",
@@ -20,6 +24,7 @@ export const prose = (t: string) => {
   const resp = /<respond>([\s\S]*?)<\/respond>/i.exec(t);
   if (resp) return resp[1].trim();
   return t
+    .replace(/<tool>[\s\S]*?(<\/tool>|$)/gi, "")
     .replace(/<execute>[\s\S]*?(<\/execute>|$)/gi, "")
     .replace(/<respond>[\s\S]*?(<\/respond>|$)/gi, "")
     .trim();
@@ -108,7 +113,7 @@ function Exec({ c, said }: { c: LiveCall; said: string }) {
       <div className={styles.body}>
         <div className={styles.codeHead}>
           <b>{title}</b>
-          {bad && <span>Query Error</span>}
+          {bad && <span>Tool Error</span>}
           {!c.pending && <small>{fmtMs(c.ms)}</small>}
         </div>
         {said && <p className={styles.said}>{said}</p>}

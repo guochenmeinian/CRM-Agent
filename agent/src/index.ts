@@ -1,6 +1,9 @@
 /**
- * CRMArena-Pro Baseline Service entrypoint.
+ * API service entrypoint.
  */
+import { MemorySaver, type BaseCheckpointSaver } from "@langchain/langgraph";
+import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
+import { makeReactRunner } from "./agent/runner.js";
 import { buildApp } from "./api/server.js";
 import { loadConfig, loadDotenv } from "./config.js";
 import { initTracing, shutdownTracing } from "./obs/trace.js";
@@ -22,6 +25,14 @@ async function openDb(databaseUrl: string): Promise<{ db: Db; kind: string }> {
   }
 }
 
+/** Graph checkpoints sit next to the run store: Postgres tables when it is up, else process memory. */
+async function openCheckpointer(databaseUrl: string): Promise<BaseCheckpointSaver> {
+  if (!databaseUrl) return new MemorySaver();
+  const saver = PostgresSaver.fromConnString(databaseUrl);
+  await saver.setup();
+  return saver;
+}
+
 async function main(): Promise<void> {
   loadDotenv();
   const config = loadConfig();
@@ -31,13 +42,14 @@ async function main(): Promise<void> {
   const bank = new CrmTasks(config.crmDir);
   const { db, kind } = await openDb(config.databaseUrl);
   const runs = new RunStore(db);
+  const checkpointer = await openCheckpointer(kind === "postgres" ? config.databaseUrl : "");
 
-  const app = buildApp({ config, bank, sqlite, runs, db });
+  const app = buildApp({ config, bank, sqlite, runs, db, checkpointer, exec: makeReactRunner({ checkpointer }) });
   const b2b = await sqlite.status("b2b");
   const b2c = await sqlite.status("b2c");
   const addr = await app.listen({ host: config.host, port: config.port });
   console.log(
-    `[crmarena-pro] ${addr} · b2b=${b2b.rows} rows · b2c=${b2c.rows} rows · tasks=${bank.load().size} · store=${kind}`,
+    `[crmarena-pro] ${addr} · b2b=${b2b.rows} rows · b2c=${b2c.rows} rows · tasks=${bank.load().size} · store=${kind} · checkpoints=${kind}`,
   );
 
   const stop = async () => {

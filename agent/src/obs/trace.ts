@@ -13,7 +13,7 @@ export interface ObsConfig {
   secretKey: string;
 }
 
-export const tracer = () => trace.getTracer("crmarena-pro-baseline");
+export const tracer = () => trace.getTracer("crm-langgraph");
 
 let active: { provider: NodeTracerProvider; cfg: ObsConfig } | null = null;
 const pending = new Set<Promise<unknown>>();
@@ -32,7 +32,7 @@ export function initTracing(cfg: ObsConfig | null, processor?: SpanProcessor): b
         ),
       ];
   const provider = new NodeTracerProvider({
-    resource: resourceFromAttributes({ "service.name": "crmarena-pro-baseline" }),
+    resource: resourceFromAttributes({ "service.name": "crm-langgraph" }),
     spanProcessors,
   });
   provider.register();
@@ -47,6 +47,7 @@ export async function shutdownTracing(): Promise<void> {
   trace.disable();
   context.disable();
   active = null;
+  projectId = null;
 }
 
 const basicAuth = (c: ObsConfig) => `Basic ${Buffer.from(`${c.publicKey}:${c.secretKey}`).toString("base64")}`;
@@ -132,7 +133,8 @@ export function postRewardScore(traceId: string, score: number, metric: string, 
     headers: { "Content-Type": "application/json", Authorization: auth },
     body: JSON.stringify({ traceId, name: metric, value: score, dataType: "NUMERIC" }),
   })
-    .catch(() => undefined)
+    .then(r => { if (!r.ok) console.warn("[obs] score rejected", r.status); })
+    .catch(() => console.warn("[obs] score delivery failed"))
     .finally(() => pending.delete(p));
   pending.add(p);
 }

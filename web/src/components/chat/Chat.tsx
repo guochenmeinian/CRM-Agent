@@ -407,6 +407,7 @@ export default function Chat({ mode = "chat" }: { mode?: Mode }) {
           {task && quiz && <TaskId id={task.id} title={task.query} />}
           {!live && first && <SessionId id={first.run_id} />}
           <span className={sh.grow} />
+          <span className={s.agentTag}>LangGraph ReAct</span>
           {!quiz && !first && (
             <select
               aria-label="Salesforce Org"
@@ -459,9 +460,9 @@ export default function Chat({ mode = "chat" }: { mode?: Mode }) {
             <div className={s.hero}>
               <div className={s.welcome}>
                 <small>SALESFORCE AI RESEARCH · CRMARENA-PRO</small>
-                <h1>CRMArena-Pro Baseline Sandbox</h1>
+                <h1>CRM Agent Sandbox</h1>
                 <p>
-                  Interact directly with the official Salesforce {orgType.toUpperCase()} instance via upstream ChatAgent SOQL &amp; SOSL execution, and inspect all 27 CRM objects in the right-hand data viewer.
+                  Interact directly with the official Salesforce {orgType.toUpperCase()} instance via LangGraph ReAct SOQL &amp; SOSL execution, and inspect all 27 CRM objects in the right-hand data viewer.
                 </p>
               </div>
               <div className={s.ideas}>
