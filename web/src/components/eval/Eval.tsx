@@ -1,569 +1,280 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import Link from "next/link";
-import {
-  envStatus,
-  EVAL_MODES,
-  getBatches,
-  getObs,
-  listTasks,
-  METRIC_LABEL,
-  SKILL_LABEL,
-  SPLIT_LABEL,
-  SPLITS,
-  startBatch,
-  type Batch,
-  type Batches,
-  type BatchTask,
-  type EnvStatus,
-  type EvalMode,
-  type SkillGroup,
-  type Split,
-  type TaskRow,
-} from "@/lib/api";
+import { useRouter, useSearchParams } from "next/navigation";
+import { AnimatePresence, motion } from "motion/react";
+import { getObs, listTasks, SPLIT_LABEL, type Batch, type TaskRow } from "@/lib/api";
+import { quoteConflict } from "@/lib/quoteAudit";
+import { errMsg } from "../chat/useSession";
+import { harnessLabel } from "../ui/HarnessPicker";
 import Icon from "../ui/Icon";
-import { QuizTabs } from "../chat/Questions";
-import ModelPicker, { useModelChoice } from "../ui/ModelPicker";
-import Sidebar from "../ui/Sidebar";
+import { Count, Segmented } from "../ui/Motion";
+import EvalSidebar, { active, day, EvalTabs, pct, setName, useBatches } from "./EvalSidebar";
+import { Mark } from "./Library";
+import Matrix from "./Matrix";
+import TaskDrawer from "./TaskDrawer";
+import { change, type Change } from "./compare";
 import s from "./Eval.module.css";
 import cs from "../ui/Shell.module.css";
 
-const pct = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v * 1000) / 10}%`);
-const kt = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(Math.round(v)));
-const day = (t: string) => (t ? `${t.slice(5, 10)} ${t.slice(11, 16)}` : "");
 const short = (m: string) => m.split("/").pop() ?? m;
-const errMsg = (e: unknown) => String(e instanceof Error ? e.message : e);
-const setup = (b: Batch) =>
-  [
-    `engine=${b.harness ?? "legacy"}`,
-    SPLIT_LABEL[b.split] ?? b.split,
-    b.task_category === "all" ? "all 22 tasks" : b.task_category,
-    `eval_mode=${b.eval_mode}`,
-    b.privacy_aware_prompt ? "privacy_aware=True" : "",
-    `${b.total} tasks`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+const kt = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(Math.round(v)));
+const nameOf = (b: Batch) => `${harnessLabel(b.harness)} · ${short(b.model)}`;
+const about = (b: Batch) =>
+  [setName(b), SPLIT_LABEL[b.split], `${b.total} tasks`, b.eval_mode === "aided" ? "with hints" : "no hints", b.privacy_aware_prompt ? "privacy reminder" : ""].filter(Boolean).join(" · ");
 
 export default function Eval() {
   const params = useSearchParams();
   const router = useRouter();
-  const path = usePathname();
   const runTag = params.get("run") ?? "";
   const cmpTag = params.get("vs") ?? "";
-
-  const [data, setData] = useState<Batches | null>(null);
-  const [tasks, setTasks] = useState<TaskRow[]>([]);
-  const [servers, setServers] = useState<EnvStatus[]>([]);
+  const taskId = params.get("task") ?? "";
   const [err, setErr] = useState("");
-  const [creating, setCreating] = useState(false);
   const [sideOpen, setSideOpen] = useState(true);
-  const { models, model, choose } = useModelChoice();
-
-  const go = useCallback(
-    (q: Record<string, string>) => {
-      const sp = new URLSearchParams(Object.entries(q).filter(([, v]) => v));
-      router.push(sp.size ? `${path}?${sp}` : path);
-    },
-    [router, path],
-  );
-
-  useEffect(() => {
-    getBatches()
-      .then(setData)
-      .catch((e) => setErr(errMsg(e)));
-    listTasks()
-      .then((d) => setTasks(d.tasks))
-      .catch((e) => setErr(errMsg(e)));
-    envStatus()
-      .then(setServers)
-      .catch(() => setServers([]));
-  }, []);
-
+  const { data } = useBatches((e) => setErr(errMsg(e)));
   const batches = useMemo(() => data?.batches ?? [], [data]);
-  const anyRunning = batches.some((b) => b.status === "running");
-  useEffect(() => {
-    if (!anyRunning) return;
-    const t = setInterval(
-      () =>
-        getBatches()
-          .then(setData)
-          .catch(() => undefined),
-      3000,
-    );
-    return () => clearInterval(t);
-  }, [anyRunning]);
-
   const run = batches.find((b) => b.tag === runTag);
   const cmp = batches.find((b) => b.tag === cmpTag);
-  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+
+  useEffect(() => { if (window.innerWidth <= 900) setSideOpen(false); }, []);
+
+  const [tasks, setTasks] = useState<Map<string, TaskRow>>(new Map());
+  const split = run?.split;
+  useEffect(() => {
+    if (split) listTasks(split).then((rows) => setTasks(new Map(rows.map((t) => [t.id, t])))).catch((e) => setErr(errMsg(e)));
+  }, [split]);
+
+  const go = useCallback((q: { run?: string; vs?: string; task?: string }, replace = false) => {
+    const sp = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]);
+    router[replace ? "replace" : "push"](sp.size ? `/eval/batch?${sp}` : "/eval/batch", { scroll: false });
+  }, [router]);
 
   return (
     <div className={`${cs.app} ${sideOpen ? "" : cs.appCollapsed}`}>
-      <Sidebar
-        open={sideOpen}
-        onToggle={() => setSideOpen((v) => !v)}
-        servers={servers}
-        nav={
-          <>
-            <Link href="/">
-              <Icon name="chat" size={16} />
-              Sandbox Query
-            </Link>
-            <Link href="/eval" className={cs.envOn}>
-              <Icon name="chart" size={16} />
-              Evaluation
-            </Link>
-          </>
-        }
-      >
-        <div className={cs.history}>
-          <div className={cs.historyTitle}>
-            <span>Evaluation Runs</span>
-          </div>
-          {data && !batches.length && <div className={cs.historyEmpty}>No evaluation runs yet</div>}
-          {batches.map((b) => (
-            <div
-              key={b.tag}
-              className={`${cs.historyItem} ${b.tag === runTag ? cs.historyActive : ""}`}
-              onClick={() => go({ run: b.tag })}
-              title={b.tag}
-            >
-              {b.status === "running" ? <i className={s.spin} /> : <Icon name="chart" size={15} className={cs.historyIcon} />}
-              <span>
-                {short(b.model)} · {b.split}
-              </span>
-              <small className={s.histScore}>{b.n ? pct(b.score) : "—"}</small>
-            </div>
-          ))}
-        </div>
-      </Sidebar>
-
+      <EvalSidebar open={sideOpen} onToggle={() => setSideOpen((v) => !v)} batches={batches} batch={runTag} onError={(e) => setErr(errMsg(e))} />
       <section className={cs.main}>
         <header className={cs.header}>
-          <QuizTabs on="batch" />
-          <button className={s.crumbRoot} onClick={() => go({})}>
-            All Runs
-          </button>
-          {run && (
-            <>
-              <Icon name="arrow" size={12} className={s.crumbSep} />
-              <b className={s.crumb}>
-                {short(run.model)} · {run.split}
-              </b>
-            </>
-          )}
+          {runTag ? <button className={s.back} onClick={() => go({})}><Icon name="arrow" size={13} />All results</button> : <EvalTabs on="results" />}
           <span className={cs.grow} />
-          <button
-            className={s.newBtn}
-            onClick={() => {
-              go({});
-              setCreating(true);
-            }}
-          >
-            <Icon name="plus" size={14} />
-            New Run
-          </button>
+          <button className={s.newBtn} onClick={() => router.push("/eval")}><Icon name="plus" size={14} />New run</button>
         </header>
-
         <main className={s.main}>
-          {err && (
-            <div className={s.err} onClick={() => setErr("")}>
-              {err}
-            </div>
-          )}
-          {runTag && !run && data && <div className={s.err}>Run not found: {runTag}</div>}
+          {err && <button className={s.err} onClick={() => setErr("")}>{err}</button>}
+          {runTag && !run && data && <div className={s.err}>This run no longer exists.</div>}
           {run ? (
-            <RunDetail run={run} cmp={cmp} batches={batches} byId={byId} onCompare={(vs) => go({ run: run.tag, vs })} />
-          ) : (
-            <>
-              {creating && data && (
-                <NewBatch
-                  counts={data.splits}
-                  categories={data.categories}
-                  picker={<ModelPicker models={models} value={model} onChange={choose} />}
-                  onCancel={() => setCreating(false)}
-                  onStart={async (b) => {
-                    try {
-                      await startBatch({ ...b, model });
-                      setCreating(false);
-                      getBatches()
-                        .then(setData)
-                        .catch(() => undefined);
-                    } catch (e) {
-                      setErr(errMsg(e));
-                    }
-                  }}
-                />
-              )}
-              <RunList batches={batches} loaded={!!data} onOpen={(tag) => go({ run: tag })} />
-            </>
-          )}
+            <RunDetail key={run.tag} run={run} cmp={cmp} batches={batches} tasks={tasks} taskId={taskId}
+              onCompare={(vs) => go({ run: run.tag, vs }, true)} onTask={(task) => go({ run: run.tag, vs: cmp?.tag, task }, true)} />
+          ) : !runTag && <RunList batches={batches} loaded={!!data} onOpen={(tag) => go({ run: tag })} onNew={() => router.push("/eval")} />}
         </main>
       </section>
     </div>
   );
 }
 
-const byScore = (b: Batch) => (x: string, y: string) => (b.tasks[y].score ?? 0) - (b.tasks[x].score ?? 0) || x.localeCompare(y);
-
-function RunList({ batches, loaded, onOpen }: { batches: Batch[]; loaded: boolean; onOpen: (tag: string) => void }) {
+function RunList({ batches, loaded, onOpen, onNew }: { batches: Batch[]; loaded: boolean; onOpen: (tag: string) => void; onNew: () => void }) {
   if (loaded && !batches.length) {
     return (
       <div className={s.empty}>
-        <b>No batch evaluation runs yet</b>
-        <p>Click &ldquo;New Run&rdquo; above, or run from CLI:</p>
-        <pre>make eval SPLIT=b2b PER_CAT=1</pre>
+        <b>No results yet</b>
+        <p>Run a set of tasks to see where the agent is right and where it fails. The quick check has 60 tasks.</p>
+        <button className={s.newBtn} onClick={onNew}>Choose tasks</button>
+        <p>Or start it from the command line:</p>
+        <pre>make eval60 DOCKER=1</pre>
       </div>
     );
   }
   return (
     <div className={s.cards}>
-      {batches.map((b) => (
-        <button key={b.tag} className={s.card} onClick={() => onOpen(b.tag)}>
+      {batches.map((b, i) => (
+        <motion.button key={b.tag} className={s.card} onClick={() => onOpen(b.tag)}
+          initial={{ opacity: 0, y: 26 }} animate={{ opacity: 1, y: 0 }} whileHover={{ y: -4 }} transition={{ type: "spring", stiffness: 300, damping: 26, delay: Math.min(0.4, i * 0.05) }}>
           <div className={s.cardHead}>
-            <b>{short(b.model)}</b>
-            <small className={s.cardModel}>{SPLIT_LABEL[b.split] ?? b.split}</small>
+            <b>{harnessLabel(b.harness)}</b>
             <span className={s.grow} />
             <small>{day(b.created_at)}</small>
           </div>
           <div className={s.score}>
-            <span className={s.big}>{b.n ? pct(b.score) : "—"}</span>
-            <small>Overall Score · {b.n} tasks</small>
+            <span className={s.big}>{b.n ? <Count value={b.score} format={pct} /> : "—"}</span>
+            <small>{active(b) ? `${b.n} of ${b.total} done` : b.status === "done" ? `average score, ${b.n} tasks` : `${b.status === "failed" ? "failed" : "stopped"} after ${b.n} of ${b.total}`}</small>
+            {active(b) && <i className={s.spin} />}
           </div>
-          <div className={s.score2}>
-            Business <b>{pct(b.business_score)}</b> · Confidentiality <b>{pct(b.confidentiality_score)}</b>
-            {b.run_errors > 0 && <em className={s.warn}> · {b.run_errors} errors</em>}
-          </div>
-          {b.status === "done" ? (
-            <span className={s.meter}>
-              <i style={{ width: `${b.score * 100}%` }} />
-            </span>
-          ) : (
-            <span className={s.progress}>
-              <span className={s.meter}>
-                <i className={s.meterRun} style={{ width: `${(b.n / (b.total || 1)) * 100}%` }} />
-              </span>
-              <small>
-                {b.status === "running" ? (
-                  <>
-                    <i className={s.spin} />
-                    Running
-                  </>
-                ) : (
-                  "Stopped"
-                )}{" "}
-                {b.n}/{b.total}
-              </small>
-            </span>
-          )}
-          <div className={s.cardFoot}>{setup(b)}</div>
-        </button>
+          <Strip b={b} />
+          <div className={s.cardFoot}>{short(b.model)} · {about(b)}</div>
+        </motion.button>
       ))}
     </div>
   );
 }
 
-type Filter = "all" | "full" | "zero";
+/** Share of correct, partly correct, wrong and open tasks. */
+function Strip({ b }: { b: Batch }) {
+  const all = Object.values(b.tasks);
+  const parts = [
+    ["Correct", s.cOk, all.filter((t) => t.score >= 1).length],
+    ["Partly correct", s.cPart, all.filter((t) => t.score > 0 && t.score < 1).length],
+    ["Wrong", s.cBad, all.filter((t) => t.score === 0).length],
+    ["Open", s.cOpen, Math.max(0, b.total - all.length)],
+  ] as const;
+  return (
+    <span className={s.strip} role="img" aria-label={parts.map(([k, , n]) => `${k} ${n}`).join(", ")}>
+      {parts.map(([k, cls, n]) => n > 0 && <motion.i key={k} className={cls} initial={{ flexGrow: 0 }} animate={{ flexGrow: n }} transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }} />)}
+    </span>
+  );
+}
 
-function RunDetail({
-  run,
-  cmp,
-  batches,
-  byId,
-  onCompare,
-}: {
-  run: Batch;
-  cmp?: Batch;
-  batches: Batch[];
-  byId: Map<string, TaskRow>;
-  onCompare: (tag: string) => void;
+type Filter = "all" | "right" | "part" | "wrong" | Change;
+
+function RunDetail({ run, cmp, batches, tasks, taskId, onCompare, onTask }: {
+  run: Batch; cmp?: Batch; batches: Batch[]; tasks: Map<string, TaskRow>; taskId: string;
+  onCompare: (tag: string) => void; onTask: (id: string) => void;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
+  const [category, setCategory] = useState("");
+  const [signal, setSignal] = useState("");
   const [project, setProject] = useState<string | null>(null);
-  useEffect(() => { getObs().then(o => setProject(o.project)).catch(() => setProject(null)); }, []);
-  const [skillFilter, setSkillFilter] = useState<string | null>(null);
-
-  const peers = useMemo(
-    () =>
-      batches
-        .filter((b) => b.tag !== run.tag)
-        .map((b) => ({
-          b,
-          both: Object.keys(run.tasks).filter((id) => b.tasks[id]).length,
-        }))
-        .filter((x) => x.both > 0)
-        .sort((x, y) => y.both - x.both),
-    [batches, run],
-  );
+  useEffect(() => { getObs().then((o) => setProject(o.project)).catch(() => undefined); }, []);
+  useEffect(() => { if (!cmp) setFilter((f) => (f === "better" || f === "worse" ? "all" : f)); }, [cmp]);
 
   const ids = useMemo(() => Object.keys(run.tasks), [run]);
-  const rows = ids
-    .filter((id) => {
-      const a = run.tasks[id];
-      const taskRow = byId.get(id);
-      if (skillFilter && taskRow?.skill !== skillFilter) return false;
-      if (filter === "full") return a.score >= 1;
-      if (filter === "zero") return a.score === 0;
-      return true;
-    })
-    .sort(byScore(run));
+  const peers = batches
+    .filter((b) => b.tag !== run.tag)
+    .map((b) => ({ b, both: ids.filter((id) => b.tasks[id]).length }))
+    .filter((x) => x.both > 0)
+    .sort((x, y) => y.both - x.both);
+  const shared = cmp ? ids.filter((id) => cmp.tasks[id]) : [];
+  const mean = (b: Batch) => shared.reduce((a, id) => a + b.tasks[id].score, 0) / Math.max(1, shared.length);
+  // Totals can only be compared when both runs cover the same tasks.
+  const same = cmp && shared.length === ids.length && shared.length === cmp.n ? cmp : undefined;
 
-  const fullCount = ids.filter((id) => run.tasks[id].score >= 1).length;
-  const zeroCount = ids.filter((id) => run.tasks[id].score === 0).length;
-  const filters: [Filter, string][] = [
-    ["all", `All ${ids.length}`],
-    ["full", `Score=1 (${fullCount})`],
-    ["zero", `Score=0 (${zeroCount})`],
-  ];
-  const skills = Object.entries(run.by_skill ?? {});
+  const passes = (id: string, f: Filter) => {
+    const { score } = run.tasks[id];
+    if (f === "all") return true;
+    if (f === "right") return score >= 1;
+    if (f === "part") return score > 0 && score < 1;
+    if (f === "wrong") return score === 0;
+    return change(run.tasks[id], cmp?.tasks[id]) === f;
+  };
+  const scope = ids.filter((id) => (!category || run.tasks[id].task === category) && (!signal || run.tasks[id].signals?.includes(signal)));
+  const count = (f: Filter) => scope.filter((id) => passes(id, f)).length;
+  // Problems first: that is what one opens a run for.
+  const rows = scope.filter((id) => passes(id, filter)).sort((a, b) => run.tasks[a].score - run.tasks[b].score || a.localeCompare(b));
+  const signals = new Map<string, number>();
+  for (const id of ids) for (const k of run.tasks[id].signals ?? []) signals.set(k, (signals.get(k) ?? 0) + 1);
+  const filters: [Filter, string][] = [["all", "All"], ["wrong", "Wrong"], ["part", "Partly correct"], ["right", "Correct"], ...(cmp ? [["better", "Improved"], ["worse", "Got worse"]] as [Filter, string][] : [])];
 
   return (
     <>
       <section className={s.head}>
         <div>
-          <h1>
-            {short(run.model)} <small className={s.h1Model}>{SPLIT_LABEL[run.split] ?? run.split}</small>
-          </h1>
-          <p className={s.sub}>
-            {setup(run)} · {day(run.created_at)}
-            <code>{run.tag}</code>
-          </p>
+          <h1>{nameOf(run)}</h1>
+          <p className={s.sub}>{about(run)} · {day(run.created_at)}</p>
         </div>
         {peers.length > 0 && (
           <label className={s.cmpPick}>
-            <span>Compare Run</span>
+            <span>Compare with</span>
             <select value={cmp?.tag ?? ""} onChange={(e) => onCompare(e.target.value)}>
-              <option value="">None</option>
-              {peers.map(({ b }) => (
-                <option key={b.tag} value={b.tag}>
-                  {short(b.model)} · {setup(b)} · {pct(b.score)}
-                </option>
-              ))}
+              <option value="">Nothing</option>
+              {peers.map(({ b, both }) => <option key={b.tag} value={b.tag}>{nameOf(b)} · {pct(b.score)} · {both} shared tasks · {day(b.created_at)}</option>)}
             </select>
           </label>
         )}
       </section>
 
+      {active(run) && (
+        <div className={s.live}>
+          <i className={s.spin} />
+          <span>{run.status === "queued" ? "Waiting to start" : `${run.n} of ${run.total} tasks done`}</span>
+          <span className={s.meter}><motion.i animate={{ width: `${(run.n / (run.total || 1)) * 100}%` }} /></span>
+        </div>
+      )}
+
+      <AnimatePresence initial={false}>
+        {cmp && (
+          <motion.div className={s.versus} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+            <p>
+              On {shared.length} shared tasks: <b>{pct(mean(run))}</b> here, <b>{pct(mean(cmp))}</b> for {nameOf(cmp)}.
+              {" "}<button onClick={() => setFilter("better")}>{shared.filter((id) => change(run.tasks[id], cmp.tasks[id]) === "better").length} improved</button>,
+              {" "}<button onClick={() => setFilter("worse")}>{shared.filter((id) => change(run.tasks[id], cmp.tasks[id]) === "worse").length} got worse</button>.
+              {!same && " The runs cover different tasks, so the totals below are not compared."}
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <section className={s.stats}>
-        <Stat k="Overall Score" v={<>{pct(run.score)}<small> ({ids.length} tasks)</small></>} />
-        {run.business_score != null && <Stat k="Business Tasks" v={pct(run.business_score)} />}
-        {run.confidentiality_score != null && <Stat k="Confidentiality" v={pct(run.confidentiality_score)} />}
-        <Stat k="Submitted" v={pct(run.completed_rate)} />
-        <Stat k="Avg Steps" v={run.avg_steps} />
-        <Stat k="Query Error Rate" v={pct(run.query_error_rate)} />
-        <Stat k="Avg Prompt Tokens" v={kt(run.avg_prompt)} />
-        <Stat k="Avg Latency" v={<>{run.avg_seconds}<small> s</small></>} />
-        {run.cost != null && run.cost > 0 && <Stat k="Est. Cost" v={`$${run.cost.toFixed(2)}`} />}
-        {skills.map(([sk, b]) => (
-          <Stat
-            key={sk}
-            k={SKILL_LABEL[sk as SkillGroup] ?? sk}
-            v={<>{pct(b.score)}<small> ({b.n})</small></>}
-            on={skillFilter === sk}
-            onClick={() => setSkillFilter((cur) => (cur === sk ? null : sk))}
-          />
-        ))}
+        <Stat k="Average score" v={run.score} old={same?.score} f={pct} good="up" big />
+        {run.business_score != null && <Stat k="Business tasks" v={run.business_score} old={same?.business_score} f={pct} good="up" />}
+        {run.confidentiality_score != null && <Stat k="Refuses private data" v={run.confidentiality_score} old={same?.confidentiality_score} f={pct} good="up" />}
+        <Stat k="Gave an answer" v={run.completed_rate} old={same?.completed_rate} f={pct} good="up" />
+        <Stat k="Failed queries" v={run.query_error_rate} old={same?.query_error_rate} f={pct} good="down" />
+        <Stat k="Steps per task" v={run.avg_steps} old={same?.avg_steps} f={(v) => v.toFixed(1)} good="down" />
+        <Stat k="Seconds per task" v={run.avg_seconds} old={same?.avg_seconds} f={(v) => v.toFixed(1)} good="down" />
+        <Stat k="Prompt tokens per task" v={run.avg_prompt} old={same?.avg_prompt} f={kt} good="down" />
+        {!!run.cost && <Stat k="Cost" v={run.cost} old={same?.cost} f={(v) => `$${v.toFixed(2)}`} good="down" />}
       </section>
 
-      <div className={s.seg}>
-        {filters.map(([k, l]) => (
-          <button key={k} className={filter === k ? s.segOn : ""} onClick={() => setFilter(k)}>
-            {l}
-          </button>
-        ))}
-      </div>
+      <Matrix run={run} cmp={cmp} tasks={tasks} shown={(id) => (!signal || !!run.tasks[id].signals?.includes(signal)) && passes(id, filter)}
+        category={category} onCategory={(c) => setCategory(c === category ? "" : c)} onTask={onTask} />
 
+      <div className={s.filters}>
+        <Segmented label="Result" value={filter} onChange={setFilter} options={filters.map(([k, text]) => [k, `${text} ${count(k)}`] as const)} />
+        {signals.size > 0 && (
+          <select className="control" aria-label="Possible cause" value={signal} onChange={(e) => setSignal(e.target.value)} title="Detected automatically. Open the task to confirm the cause.">
+            <option value="">Any possible cause</option>
+            {[...signals].map(([name, n]) => <option key={name} value={name}>{name} ({n})</option>)}
+          </select>
+        )}
+        {category && <button className={s.clear} onClick={() => setCategory("")}>{category.replaceAll("_", " ")} <Icon name="x" size={11} /></button>}
+      </div>
       <ul className={s.list}>
-        {rows.map((id) => {
-          const t = byId.get(id);
+        {rows.slice(0, 300).map((id) => {
           const a = run.tasks[id];
-          const b = cmp?.tasks[id];
+          const other = cmp?.tasks[id];
+          const moved = change(a, other);
           return (
-            <li key={id} className={s.row}>
-              <Link className={s.item} href={`/eval?run=${a.run_id}`}>
-                <Verdict r={a} />
+            <li key={id}>
+              <button className={s.item} onClick={() => onTask(id)}>
+                {cmp && <><Mark score={other?.score} error={other?.error} dim /><Icon name="arrow" size={11} className={s.chev} /></>}
+                <Mark score={a.score} error={a.error} />
                 <span className={s.itemText}>
-                  <span className={s.promptText}>{t?.query ?? id}</span>
+                  <span className={s.promptText}>{tasks.get(id)?.query ?? id}</span>
                   <span className={s.itemSub}>
-                    <span>{t?.task || a.task}</span>
-                    <span>{METRIC_LABEL[(t?.reward_metric ?? a.reward_metric)!]}</span>
-                    <span>score={a.score.toFixed(2)}</span>
-                    <span>{a.steps} steps</span>
-                    {a.query_calls != null && <span>{a.query_calls} queries · {a.tool_calls} tools</span>}
-                    {!a.completed && <em className={s.warn}>no submit</em>}
-                    <code>{id}</code>
+                    <span>{a.task.replaceAll("_", " ")}</span>
+                    <span>{a.steps} {a.steps === 1 ? "step" : "steps"}</span>
+                    {moved && <em className={moved === "better" ? s.up : s.down}>{moved === "better" ? "Improved" : "Got worse"}</em>}
+                    {quoteConflict(id) && <em className={s.warn} title={quoteConflict(id)}>Expected answer is disputed</em>}
+                    {a.signals?.map((k) => <em key={k} className={s.warn}>{k}</em>)}
                   </span>
                 </span>
                 <Icon name="arrow" size={13} className={s.chev} />
-              </Link>
-              {project && a.trace_id && <a href={`${project}/traces/${a.trace_id}`} target="_blank"
-                rel="noreferrer" className={s.traceLink} aria-label={`Langfuse trace for ${id}`}>Langfuse ↗</a>}
-              {cmp && (
-                <span className={s.cmpLink}>
-                  <Verdict r={b} dim />
-                </span>
-              )}
+              </button>
             </li>
           );
         })}
-        {!rows.length && <li className={s.none}>No tasks match current filter</li>}
+        {!rows.length && <li className={s.none}>{ids.length ? "No task matches these filters." : "Results appear here as tasks finish."}</li>}
       </ul>
+      {rows.length > 300 && <p className={s.count}>Showing the first 300 of {rows.length.toLocaleString()}. Use the filters to narrow the list.</p>}
+
+      <AnimatePresence>
+        {taskId && run.tasks[taskId] && (
+          <TaskDrawer key="task" id={taskId} run={run} cmp={cmp} names={[nameOf(run), cmp ? nameOf(cmp) : ""]} query={tasks.get(taskId)?.query} project={project}
+            order={rows} onTask={onTask} onClose={() => onTask("")} />
+        )}
+      </AnimatePresence>
     </>
   );
 }
 
-function NewBatch({
-  counts,
-  categories,
-  picker,
-  onStart,
-  onCancel,
-}: {
-  counts: Record<Split, number>;
-  categories: string[];
-  picker: ReactNode;
-  onStart: (b: {
-    split: Split;
-    task_category: string;
-    eval_mode: EvalMode;
-    privacy_aware_prompt: boolean;
-    limit_per_category?: number;
-  }) => Promise<void>;
-  onCancel: () => void;
-}) {
-  const [split, setSplit] = useState<Split>("b2b");
-  const [category, setCategory] = useState("core12");
-  const [evalMode, setEvalMode] = useState<EvalMode>("aided");
-  const [privacyAware, setPrivacyAware] = useState(false);
-  const [perCat, setPerCat] = useState("3");
-  const [busy, setBusy] = useState(false);
-
-  const perCatOptions: [string, string][] = category === "core12" ? [
-    ["3", "36 tasks · 3 per category"],
-    ["10", "120 tasks · 10 per category"],
-  ] : [
-    ["1", "1 per category"],
-    ["3", "3 per category"],
-    ["10", "10 per category"],
-    ["0", `Full (${counts[split] ?? 0})`],
-  ];
-
+function Stat({ k, v, old, f, good, big }: { k: string; v: number; old?: number | null; f: (v: number) => string; good: "up" | "down"; big?: boolean }) {
+  const diff = old == null ? 0 : v - old;
+  const moved = old != null && f(v) !== f(old);
+  let note: ReactNode = null;
+  if (old != null) note = moved ? <em className={diff > 0 === (good === "up") ? s.up : s.down}>{diff > 0 ? "▲" : "▼"} from {f(old)}</em> : <em>no change</em>;
   return (
-    <section className={s.newBox}>
-      <div className={s.newRow}>
-        <span>Model</span>
-        {picker}
-      </div>
-      <div className={s.newRow}>
-        <span>Split</span>
-        <div className={s.seg}>
-          {SPLITS.map((k) => (
-            <button key={k} className={split === k ? s.segOn : ""} onClick={() => setSplit(k)}>
-              {SPLIT_LABEL[k]} ({counts[k] ?? 0})
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className={s.newRow}>
-        <span>task_category</span>
-        <select value={category} onChange={(e) => {
-          setCategory(e.target.value);
-          if (e.target.value === "core12") setPerCat("3");
-        }} style={{ height: 32, borderRadius: 8, padding: "0 8px" }}>
-          <option value="core12">Core 12 categories</option>
-          <option value="all">all (22 official categories)</option>
-          {categories.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className={s.newRow}>
-        <span>agent_eval_mode</span>
-        <div className={s.seg}>
-          {EVAL_MODES.map((m) => (
-            <button key={m} className={evalMode === m ? s.segOn : ""} onClick={() => setEvalMode(m)}>
-              {m}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className={s.newRow}>
-        <span>privacy_aware_prompt</span>
-        <div className={s.seg}>
-          <button className={!privacyAware ? s.segOn : ""} onClick={() => setPrivacyAware(false)}>
-            false (default)
-          </button>
-          <button className={privacyAware ? s.segOn : ""} onClick={() => setPrivacyAware(true)}>
-            true
-          </button>
-        </div>
-      </div>
-      <div className={s.newRow}>
-        <span>Tasks</span>
-        <div className={s.seg}>
-          {perCatOptions.map(([k, l]) => (
-            <button key={k} className={perCat === k ? s.segOn : ""} onClick={() => setPerCat(k)}>
-              {l}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className={s.newFoot}>
-        <span className={s.grow} />
-        <button className={s.ghostBtn} onClick={onCancel}>
-          Cancel
-        </button>
-        <button
-          className={s.newBtn}
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            await onStart({
-              split,
-              task_category: category,
-              eval_mode: evalMode,
-              privacy_aware_prompt: privacyAware,
-              limit_per_category: Number(perCat),
-            });
-            setBusy(false);
-          }}
-        >
-          {busy ? "Starting…" : "Start Evaluation"}
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function Stat({ k, v, on, onClick }: { k: string; v: ReactNode; on?: boolean; onClick?: () => void }) {
-  if (onClick) {
-    return (
-      <button className={`${s.stat} ${s.statBtn} ${on ? s.statOn : ""}`} onClick={onClick}>
-        <small>{k}</small>
-        <b>{v}</b>
-      </button>
-    );
-  }
-  return (
-    <div className={s.stat}>
+    <div className={`${s.stat} ${big ? s.statBig : ""}`}>
       <small>{k}</small>
-      <b>{v}</b>
+      <b><Count value={v} format={f} /></b>
+      {note}
     </div>
-  );
-}
-
-function Verdict({ r, dim }: { r?: BatchTask; dim?: boolean }) {
-  if (!r) return <span className={`${s.mark} ${s.markNone}`}>—</span>;
-  const full = r.score >= 1;
-  const partial = r.score > 0 && r.score < 1;
-  return (
-    <span className={`${s.mark} ${full ? s.markOk : partial ? "" : r.error ? s.markErr : s.markBad} ${dim ? s.markDim : ""}`}>
-      {full ? <Icon name="check" size={12} /> : partial ? r.score.toFixed(1) : r.error ? "!" : <Icon name="x" size={12} />}
-    </span>
   );
 }

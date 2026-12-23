@@ -1,9 +1,8 @@
-# CRMArena-Pro 官方基线 · 全栈编排：agent（Fastify API + 上游 Python 基线进程）+ Next.js 前端 + Postgres
-#            + 可观测 Langfuse v3（profile obs，按需启动）
+# 全栈编排：agent（Fastify API + Python 环境进程）、Next.js 前端、Postgres、Redis；Langfuse 按需启动（profile obs）
 #
-#   cp .env.example .env        # 填 LLM_*（或 DEEPSEEK_API_KEY / RELAY_*）
-#   make baseline-install && make crm-sync   # 拉上游代码、下载 4 个划分题库、构建只读浏览快照
-#   make up                     # = docker compose up -d --build
+#   make dev                    # 无密钥可开发界面、浏览题库和快照
+#   make init                   # 填写 .env 的模型配置后，执行 make setup && make dev
+#   make up                     # 使用编译版镜像
 # compose 项目名、镜像名和 Postgres 账号沿用 crm-lab / oa，改名会让已有数据卷失效。
 name: crm-lab
 
@@ -44,6 +43,16 @@ services:
       timeout: 3s
       retries: 10
 
+  agent-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   agent:
     build:
       context: ./agent
@@ -51,12 +60,16 @@ services:
     restart: unless-stopped
     env_file: *env-files
     environment:
+      CRM_REDIS_URL: redis://agent-redis:6379
+      CRM_MODEL_RPM: ${CRM_MODEL_RPM:-60}
       PORT: 8000
       HOST: 0.0.0.0
       OA_DATA_DIR: /data
       CRM_DATA: /data/crm
+      CRM_PYTHON: /usr/local/bin/python3
       DATABASE_URL: postgresql://oa:oa@db:5432/oa
-      LANGFUSE_HOST: http://langfuse-web:3000
+      # obs 是唯一可选 profile。未启用时不向不存在的 Langfuse 服务上报。
+      LANGFUSE_HOST: ${COMPOSE_PROFILES:+http://langfuse-web:3000}
       LANGFUSE_UI: http://localhost:${LANGFUSE_HOST_PORT:-3100}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-crm-lab-local}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-crm-lab-local}
@@ -66,6 +79,7 @@ services:
       - ./data:/data
     depends_on:
       db: { condition: service_healthy }
+      agent-redis: { condition: service_healthy }
 
   web:
     build:
@@ -81,7 +95,7 @@ services:
     depends_on: [agent]
 
   # ------------------------------------------------------------------ 可观测：Langfuse v3（按需启动）
-  #   docker compose --profile obs up -d       界面 http://localhost:${LANGFUSE_HOST_PORT:-3100}
+  #   .env 设置 COMPOSE_PROFILES=obs 后运行 make dev，界面 http://localhost:${LANGFUSE_HOST_PORT:-3100}
   # Langfuse v3 的 6 个组件（全部归属 profile obs）：
   #   langfuse-web     界面 + API（收 OTLP、收 score），写 Postgres、把原始事件丢进 MinIO 和队列
   #   langfuse-worker  从队列取事件，解析后批量写进 ClickHouse

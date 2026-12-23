@@ -94,7 +94,19 @@ class Episode:
             interactive = False
         else:
             split_name = f"{org_type}_interactive" if interactive else org_type
-            task = next(t for t in json.loads((data / f"tasks_{split_name}.json").read_text("utf-8")) if t["idx"] == idx)
+            revision = None
+            if split_name == "b2b" and idx >= 10000:
+                revisions = json.loads(Path(__file__).with_name("reviewed_dev60.json").read_text("utf-8"))
+                revision = revisions.get(str(idx - 10000))
+                if not revision or revision["idx"] != idx:
+                    raise ValueError(f"Unknown B2B revision {idx}")
+            source = idx - 10000 if revision else idx
+            task = next(t for t in json.loads((data / f"tasks_{split_name}.json").read_text("utf-8")) if t["idx"] == source)
+            if revision:
+                if revision["task"] != task["task"]:
+                    raise ValueError(f"Category mismatch for {idx}")
+                task.update(idx=idx, query=revision["query"], answer=revision["answer"])
+                task["metadata"]["required"] = revision["required"]
             agent_type = "external" if task["task"] in EXTERNAL_FACING_TASKS else "internal"
 
         judge_model = os.getenv("CRM_JUDGE_MODEL") or "gpt-4o-2024-08-06"

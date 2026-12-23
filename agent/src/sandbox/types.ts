@@ -1,6 +1,7 @@
 export type Row = Record<string, unknown>;
 
 export interface ToolCall {
+  lineage?: import("../agent/tools/datasets.js").Lineage;
   seq: number;
   turn: number;
   tool: string;

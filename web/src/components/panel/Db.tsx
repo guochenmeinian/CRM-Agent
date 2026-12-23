@@ -62,17 +62,20 @@ export default function Db({ orgType }: { orgType: OrgType }) {
       <small>{num(rows)}</small>
     </button>
   );
+  const found = [...all].filter((t) => t.split(".")[1].toLowerCase().includes(needle));
   const sizes = new Map(apps.flatMap((a) => a.tables.map((t) => [t.table, t.rows] as const)));
 
   return (
     <div className={s.wrap}>
+      <p className={s.quiet}>A local copy for browsing. The agent queries live Salesforce, so recent changes can differ.</p>
       <label className={s.search}>
         <Icon name="search" size={14} />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search 27 ${orgType.toUpperCase()} Salesforce objects…`} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find an object by name, e.g. Contact" />
       </label>
       {needle ? (
         <section className={s.group}>
-          {[...all].filter((t) => t.toLowerCase().includes(needle)).map((t) => rowOf(t, sizes.get(t) ?? 0))}
+          {found.map((t) => rowOf(t, sizes.get(t) ?? 0))}
+          {!found.length && <p className={s.quiet}>No object has this name. To search records, open an object first. To search benchmark tasks, use the search box in the task list.</p>}
         </section>
       ) : (
         apps.map((a) => {

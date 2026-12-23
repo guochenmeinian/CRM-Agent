@@ -1,33 +1,29 @@
-/**
- * Parsing model output into one action, as upstream ChatAgent.message_action_parser does:
- * the first <execute> wins, then <respond>; anything else is an invalid action.
- * With extensions on, <tool>{json}</tool> is also accepted (checked between the two).
- */
+/** What the model decided to do in one step. */
 import type { EnvAction } from "../sandbox/crm/environment.js";
-import { localTool, type LocalTool } from "./extensions.js";
+import type { ToolRequest } from "./tools/index.js";
 
-export type Action = EnvAction | { name: "local"; content: LocalTool };
+export type Action = EnvAction | { name: "tools"; content: ToolRequest[] };
 
 const tag = (name: string, text: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1].trim();
 
-export function parseAction(text: string, extensions = false): Action | null {
+/** Baseline: upstream ChatAgent.message_action_parser. The first <execute> wins, then <respond>. */
+export function parseAction(text: string): EnvAction | null {
   const query = tag("execute", text);
   if (query) return { name: "execute", content: query };
-  const body = tag("tool", text);
-  if (extensions && body) {
-    try {
-      return { name: "local", content: localTool.parse(JSON.parse(body)) };
-    } catch {
-      return null;
-    }
-  }
   const answer = tag("respond", text);
   return answer ? { name: "respond", content: answer } : null;
 }
 
-/** Name shown in traces and tool-call records: SOQL / SOSL for Salesforce queries, else the local tool. */
+/** With tools: a message without tool calls is the answer. The <check> part stays out of it. */
+export function parseAnswer(text: string): EnvAction | null {
+  const answer = tag("answer", text) ?? text.replace(/<check>[\s\S]*?(<\/check>|$)/, "").replace(/<\/?answer>/g, "").trim();
+  return answer ? { name: "respond", content: answer } : null;
+}
+
+export const queryKind = (query: string) => (/^FIND\b/i.test(query) ? "SOSL" : "SOQL");
+
+/** Name shown in traces. */
 export function toolName(a: Action): string {
-  if (a.name === "local") return a.content.tool;
-  if (a.name === "execute") return /^FIND\b/i.test(a.content) ? "SOSL" : "SOQL";
-  return "respond";
+  if (a.name === "tools") return [...new Set(a.content.map((c) => c.name))].join(" + ");
+  return a.name === "execute" ? queryKind(a.content) : "respond";
 }

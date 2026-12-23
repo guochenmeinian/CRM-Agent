@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Read-only SQLite RPC worker for browsing the official 27-table CRMArena-Pro B2B snapshot in the UI panel.
+Read-only SQLite RPC worker for browsing the official 27-table CRMArena-Pro snapshots in the UI panel.
 Supported ops:
   - ping : Check snapshot availability, table count, and total row count
   - apps : List 27 CRM tables grouped by domain module with row counts
@@ -31,7 +31,7 @@ def quote_ident(name: str) -> str:
 def list_business_tables(conn: sqlite3.Connection) -> list[str]:
     rows = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' "
-        "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'docs_fts%' AND name != '_meta' "
+        "AND name NOT LIKE 'sqlite_%' AND name != '_meta' "
         "ORDER BY name"
     ).fetchall()
     return [r[0] for r in rows]

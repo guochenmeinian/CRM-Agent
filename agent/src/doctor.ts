@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { loadCatalog } from "./agent/prompts.js";
 import { AGENT_ROOT, loadConfig, loadDotenv, REPO_ROOT } from "./config.js";
 import { resolveModel } from "./models.js";
 import { CrmSqlite } from "./sandbox/crm/sqlite.js";
@@ -26,8 +27,8 @@ async function main(): Promise<void> {
 
   const bank = new CrmTasks(config.crmDir);
   const counts = SPLITS.map((s) => `${s}=${bank.count(s)}`).join(", ");
-  if (!bank.load().size) {
-    console.error("[doctor] Missing CRMArena-Pro dataset (run make crm-data)");
+  if (SPLITS.some((s) => !bank.count(s))) {
+    console.error(`[doctor] Missing CRMArena-Pro dataset: ${counts} (run make docker-data or make crm-data)`);
     process.exit(1);
   }
 
@@ -35,6 +36,18 @@ async function main(): Promise<void> {
   const b2b = await sqlite.status("b2b");
   const b2c = await sqlite.status("b2c");
   sqlite.close();
+  if (!b2b.ok || !b2b.rows || !b2c.ok || !b2c.rows) {
+    console.error("[doctor] Missing or unreadable SQLite snapshot (check data/crm and rebuild missing snapshots with make docker-data or make crm-sync)");
+    process.exit(1);
+  }
+  for (const org of ["b2b", "b2c"]) {
+    try {
+      if (!loadCatalog(config.crmDir, org).objects.length) throw Error("empty catalog");
+    } catch {
+      console.error(`[doctor] Missing or invalid ${org}_catalog.json (run make docker-index or make crm-index)`);
+      process.exit(1);
+    }
+  }
 
   const venvPy = process.env.CRM_PYTHON || join(REPO_ROOT, "data", ".react", "bin", "python");
   const py = existsSync(venvPy) ? venvPy : "python3";

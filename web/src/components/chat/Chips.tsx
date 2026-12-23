@@ -16,7 +16,7 @@ export function SessionId({ id }: { id: string }) {
   const [copied, copy] = useCopy();
   return (
     <button className={s.sid} title={`session ${id}`} onClick={() => copy(id)}>
-      {copied ? <><Icon name="check" size={11} />已复制</> : <>session {id.slice(0, 8)}</>}
+      {copied ? <><Icon name="check" size={11} />Copied</> : <>session {id.slice(0, 8)}</>}
     </button>
   );
 }
@@ -25,7 +25,7 @@ export function TaskId({ id, title }: { id: string; title: string }) {
   const [copied, copy] = useCopy();
   return (
     <button className={s.taskTag} onClick={() => copy(id)} title={title}>
-      <Icon name={copied ? "check" : "flag"} size={12} /><code>{copied ? "已复制" : id}</code>
+      <Icon name={copied ? "check" : "flag"} size={12} /><code>{copied ? "Copied" : id}</code>
     </button>
   );
 }

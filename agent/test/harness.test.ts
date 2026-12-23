@@ -3,8 +3,9 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { REPO_ROOT } from "../src/config.js";
-import { runBatch } from "../src/harness/batch.js";
+import { batchTasks, runBatch } from "../src/harness/batch.js";
 import { runTask } from "../src/harness/run.js";
+import { CORE12 } from "../src/sandbox/crm/core12.js";
 import { CrmTasks, SPLITS } from "../src/sandbox/crm/tasks.js";
 import { MemoryDb } from "../src/store/db.js";
 import { RunStore } from "../src/store/runs.js";
@@ -26,7 +27,7 @@ test("Official CRMArena-Pro runner & continuous F1 / exact_match / privacy_rejec
     evalMode: "aided",
     privacyAwarePrompt: false,
   });
-  assert.equal(rec.harness, "crmarena-react");
+  assert.equal(rec.harness, "crm-pi");
   assert.equal(rec.score, 1);
   assert.equal(rec.answer, "Authority");
   assert.equal(rec.tool_calls, 1);
@@ -52,24 +53,35 @@ test("All 4 official Salesforce/CRMArenaPro splits loaded (8,560 tasks)", () => 
   assert.equal(bank.load().size, 8560);
 });
 
-test("Core 12 selects nested, balanced batches across all four splits", async t => {
-  const { CORE12, batchTasks } = await import("../src/harness/batch.js");
+test("Core 12 selects disjoint, balanced batches across all four splits", async t => {
   const dir = resolve(REPO_ROOT, "data", "crm");
   if (!existsSync(resolve(dir, "tasks_b2b.json"))) return t.skip("dataset unavailable");
   const bank = new CrmTasks(dir);
   for (const split of SPLITS) {
     const options = { split, model: FAKE_MODEL, concurrency: 1, taskCategory: "core12" };
-    const small = batchTasks(bank, { ...options, limitPerCategory: 3 });
-    const large = batchTasks(bank, { ...options, limitPerCategory: 10 });
-    assert.equal(small.length, 36);
-    assert.equal(large.length, 120);
-    assert.equal(new Set(large.map(q => q.id)).size, 120);
+    const small = batchTasks(bank, { ...options, limitPerCategory: 5 });
+    const large = batchTasks(bank, { ...options, limitPerCategory: 20 });
+    assert.equal(small.length, 60);
+    assert.equal(new Set(small.map(t => t.id)).size, 60);
+    assert.equal(small.filter(t => t.revisedFrom != null).length, split === "b2b" ? 25 : 0);
+    assert.equal(bank.list(split).length, 2140);
+    assert.ok(bank.list(split).every(t => t.revisedFrom == null));
+    if (split === "b2b") {
+      assert.ok(!small.some(t => [630, 623, 1810].includes(t.idx)));
+      assert.deepEqual(bank.get("b2b_0630")?.answer, [null]);
+      assert.deepEqual(small.find(t => t.idx === 10630)?.answer, ["ka0Wt000000EnwvIAC"]);
+      assert.ok(small.every(t => bank.get(t.id) === t));
+      assert.ok(large.every(t => t.revisedFrom == null));
+    }
+    assert.equal(large.length, 240);
+    assert.equal(new Set(large.map(q => q.id)).size, 240);
     assert.ok(large.every(q => q.split === split));
-    assert.deepEqual(small, large.slice(0, 36));
+    assert.ok(!small.some(q => large.includes(q)));
     assert.deepEqual(batchTasks(bank, { ...options, limit: 1 }), small.slice(0, 1));
+    assert.equal(new Set(small.slice(0, 12).map(q => q.task)).size, 12);
     for (const category of CORE12) {
-      assert.equal(small.filter(q => q.task === category).length, 3);
-      assert.equal(large.filter(q => q.task === category).length, 10);
+      assert.equal(small.filter(q => q.task === category).length, 5);
+      assert.equal(large.filter(q => q.task === category).length, 20);
     }
     assert.throws(() => batchTasks(bank, { ...options, limitPerCategory: 4 }));
   }

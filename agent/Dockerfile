@@ -13,6 +13,7 @@ RUN npm ci
 FROM base AS build
 COPY tsconfig.json tsconfig.test.json ./
 COPY scripts ./scripts
+COPY prompts ./prompts
 COPY src ./src
 COPY test ./test
 RUN npm run build
@@ -21,6 +22,7 @@ FROM base AS runtime
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8000 OA_DATA_DIR=/data
 COPY --from=build /app/dist ./dist
 COPY scripts ./scripts
+COPY prompts ./prompts
 USER node
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=5 \

@@ -39,8 +39,8 @@ def check(interactive: bool, org_type: str = "b2b") -> None:
         )
         assert len(opened["schema"]) == 27
         result = bridge.step(dict(action=dict(name="execute", content="SELECT Id FROM Lead LIMIT 1")))
-        assert result["rows"] is None and "00QWt0000089AekMAE" in result["observation"]
-        assert "ConvertedContactId" in opened["messages"][0]["content"]
+        assert "00QWt0000089AekMAE" in result["observation"]
+        assert "ConvertedContactId" in opened["upstream"]["messages"][0]["content"]
         sf.return_value.query_all.assert_called_once()
         final = bridge.step(dict(action=dict(name="respond", content="Authority")))
         assert final["done"] and final["reward"] == 1

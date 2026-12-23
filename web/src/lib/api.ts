@@ -1,4 +1,4 @@
-/* Official CRMArena-Pro Frontend API types & client */
+/* API types and client */
 
 export type ModelOption = { id: string; label: string; provider: string; vendor: string; default: boolean };
 
@@ -51,7 +51,8 @@ export type LastRun = {
 };
 
 export type TaskRow = {
-  core_rank: number | null;
+  revisedFrom?: number;
+  core: { set: "dev" | "test"; rank: number } | null;
   id: string;
   idx: number;
   split: Split;
@@ -65,26 +66,16 @@ export type TaskRow = {
   last_run: LastRun | null;
 };
 
-export type TaskDetail = {
-  id: string;
-  idx: number;
-  split: Split;
-  org_type: OrgType;
-  interactive: boolean;
-  task: string;
-  skill: SkillGroup;
-  agent_type: "internal" | "external";
-  reward_metric: RewardMetric;
-  query: string;
-  metadata: {
-    required: string;
-    optional: string;
-  };
+export type TaskDetail = Omit<TaskRow, "core" | "last_run"> & {
+  metadata: { required: string; optional: string };
   persona: string;
   answer: Array<string | null>;
 };
 
+export type Lineage = { id: string; inputs: string[]; rows?: number; fields?: string[]; expires?: number };
+
 export type Call = {
+  lineage?: Lineage;
   seq: number;
   turn: number;
   tool: string;
@@ -103,9 +94,10 @@ export type TranscriptItem = {
 
 export type Row = Record<string, unknown>;
 
+export type Harness = "crm-pi" | "crmarena-react";
+
 export type RunSummary = {
   harness?: string;
-  extensions?: boolean | null;
   run_id: string;
   task_id: string;
   idx: number;
@@ -137,7 +129,13 @@ export type RunSummary = {
   parent?: string | null;
 };
 
+export type ContextStep = {
+  step: number; budget: number; before: number; after: number;
+  compacted: number; overBudget: boolean; prompt: number;
+};
+
 export type RunRecord = RunSummary & {
+  agent_info?: { contextSteps?: ContextStep[] } | null;
   answer: string;
   gt_answer?: Array<string | null> | null;
   parsed_answer?: string[] | null;
@@ -146,18 +144,15 @@ export type RunRecord = RunSummary & {
   traj?: TranscriptItem[];
   prompt?: string;
   trace_id?: string;
-  agent_info?: Record<string, unknown>;
 };
 
-export type EnvStatus = { org_type: OrgType; ok: boolean; tables: number; rows: number; url: string };
-
 export type RunEvent =
-  | { type: "status"; stage: string; org_type?: string; ms: number }
+  | { type: "status"; stage: string; run_id?: string; org_type?: string; ms: number }
   | { type: "step_start"; step: number }
   | { type: "text"; step: number; delta: string }
-  | { type: "step_end"; step: number; usage: Usage | null }
+  | { type: "step_end"; step: number; usage: Usage | null; contextStep?: ContextStep }
   | { type: "tool_start"; seq: number; tool: string; args: Call["args"]; turn: number; ms: number }
-  | { type: "tool_end"; seq: number; tool: string; ok: boolean; ms: number; turn: number; preview: string }
+  | { type: "tool_end"; seq: number; tool: string; ok: boolean; ms: number; turn: number; preview: string; args?: Call["args"]; lineage?: Lineage }
   | { type: "reward"; reward: number | FuzzyReward; score: number; parsed_answer: string[] | null }
   | { type: "error"; message: string }
   | { type: "result"; record: RunSummary & { answer: string } };
@@ -189,12 +184,7 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const listModels = () => get<ModelOption[]>("/models");
 
-export const listTasks = (split?: Split, q?: string) => {
-  const sp = new URLSearchParams();
-  if (split) sp.set("split", split);
-  if (q) sp.set("q", q);
-  return get<{ splits: Split[]; categories: string[]; eval_modes: EvalMode[]; tasks: TaskRow[] }>(`/tasks${sp.size ? `?${sp}` : ""}`);
-};
+export const listTasks = (split: Split) => get<{ tasks: TaskRow[] }>(`/tasks?split=${split}`).then((d) => d.tasks);
 export const getTask = (id: string) => get<TaskDetail>(`/tasks/${encodeURIComponent(id)}`);
 
 export type DbApp = { app: string; tables: Array<{ table: string; rows: number }> };
@@ -206,14 +196,9 @@ export type DbPage = {
   rows: Row[];
 };
 
-export const getDb = (org?: OrgType, task?: string) => {
-  const sp = new URLSearchParams();
-  if (org) sp.set("org", org);
-  if (task) sp.set("task", task);
-  return get<DbApp[]>(`/db${sp.size ? `?${sp}` : ""}`);
-};
+export const getDb = (org: OrgType) => get<DbApp[]>(`/db?org=${org}`);
 
-export const getDbTable = (q: { table: string; org?: OrgType; task?: string; offset?: number; limit?: number; q?: string }) =>
+export const getDbTable = (q: { table: string; org: OrgType; offset?: number; limit?: number; q?: string }) =>
   get<DbPage>(
     `/db/table?${new URLSearchParams(
       Object.entries(q)
@@ -223,14 +208,16 @@ export const getDbTable = (q: { table: string; org?: OrgType; task?: string; off
   );
 
 export const listRecent = () => get<RunSummary[]>("/runs?tag=ui&limit=100");
-export const getRun = (id: string) => get<RunRecord>(`/runs/${encodeURIComponent(id)}`);
 export const getThread = (id: string) => get<RunRecord[]>(`/threads/${encodeURIComponent(id)}`);
+export const getRun = (id: string) => get<RunRecord>(`/runs/${encodeURIComponent(id)}`);
+export const cancelRun = (id: string) => send<{ cancelled: boolean }>("POST", `/runs/${encodeURIComponent(id)}/cancel`, {});
 export const deleteThread = (id: string) => send<{ deleted: number }>("DELETE", `/threads/${encodeURIComponent(id)}`);
 export const deleteThreads = (ids: string[]) => send<{ deleted: number }>("POST", "/threads/delete", { ids });
-export const envStatus = () => get<EnvStatus[]>("/env/status");
 export const getObs = () => get<{ sessions: string | null; project: string | null }>("/obs");
 
-async function streamPost<E>(path: string, body: unknown, onEvent: (e: E) => void, signal?: AbortSignal) {
+export type RunFrame = RunEvent & { stream?: string; cursor?: string };
+
+async function streamPost(path: string, body: unknown, onEvent: (e: RunFrame) => void, signal?: AbortSignal, onReconnect?: () => void) {
   const r = await fetch(`/api/v1${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -240,29 +227,63 @@ async function streamPost<E>(path: string, body: unknown, onEvent: (e: E) => voi
   if (!r.ok || !r.body) throw new Error(await errorText(r));
   const reader = r.body.getReader();
   const dec = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
+  let stream = "", cursor = "", buf = "";
+  let complete = false;
+  function accept(event: RunFrame) {
+    stream = event.stream ?? "";
+    cursor = event.cursor ?? "";
+    complete = event.type === "result";
+    onEvent(event);
+  }
+  while (!complete && !signal?.aborted) {
+    const timer = stream && cursor ? setTimeout(() => void reader.cancel().catch(() => {}), 30000) : undefined;
+    const next = await reader.read().catch(() => null);
+    clearTimeout(timer);
+    if (!next || next.done) break;
+    buf += dec.decode(next.value, { stream: true });
     let i: number;
     while ((i = buf.indexOf("\n\n")) >= 0) {
       const chunk = buf.slice(0, i).trim();
       buf = buf.slice(i + 2);
       if (!chunk.startsWith("data: ")) continue;
       const data = chunk.slice(6);
-      if (data === "[DONE]") return;
-      try {
-        onEvent(JSON.parse(data));
-      } catch {
-        /* ignore malformed line */
-      }
+      if (data === "[DONE]") break;
+      accept(JSON.parse(data));
     }
   }
+  if (complete || signal?.aborted) return;
+  if (!stream || !cursor) throw new Error("Connection interrupted before a replay cursor was received");
+  onReconnect?.();
+  return resumeRun(stream, cursor, onEvent, signal);
+}
+
+export async function resumeRun(stream: string, cursor: string, onEvent: (e: RunFrame) => void, signal?: AbortSignal) {
+  // Only replay events. Retrying the original POST would submit a second inference.
+  const until = Date.now() + 600_000;
+  while (!signal?.aborted && Date.now() < until) {
+    const response = await fetch("/api/v1/runs/replay", {
+      method: "POST", signal: AbortSignal.any([AbortSignal.timeout(10000), ...(signal ? [signal] : [])]), headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stream, cursor }),
+    }).catch(() => null);
+    if (response && response.status < 500 && !response.ok) throw new Error(await errorText(response));
+    if (response?.ok) {
+      const events: RunFrame[] = (await response.json().catch(() => null))?.data ?? [];
+      for (const event of events) {
+        if (!event.cursor || event.stream !== stream || event.cursor === cursor) continue;
+        onEvent(event);
+        cursor = event.cursor;
+        if (event.type === "result") return;
+      }
+      if (events.length) continue;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  if (!signal?.aborted) throw new Error("Event replay timed out");
 }
 
 export const streamRun = (
   q: {
+    harness?: Harness;
     taskId?: string;
     orgType?: OrgType;
     evalMode?: EvalMode;
@@ -271,12 +292,14 @@ export const streamRun = (
     parent?: string;
   },
   model: string,
-  onEvent: (e: RunEvent) => void,
+  onEvent: (e: RunFrame) => void,
   signal?: AbortSignal,
+  onReconnect?: () => void,
 ) =>
-  streamPost<RunEvent>(
+  streamPost(
     "/runs/stream",
     {
+      harness: q.harness,
       task_id: q.taskId,
       org_type: q.orgType,
       eval_mode: q.evalMode,
@@ -287,9 +310,11 @@ export const streamRun = (
     },
     onEvent,
     signal,
+    onReconnect,
   );
 
 export type BatchTask = {
+  signals?: string[];
   trace_id?: string | null;
   query_calls?: number | null;
   tool_calls?: number | null;
@@ -311,8 +336,6 @@ export type Batch = {
   task_category: string;
   eval_mode: EvalMode;
   privacy_aware_prompt: boolean;
-  limit_per_category: number | null;
-  limit: number | null;
   created_at: string;
   n: number;
   score: number;
@@ -321,15 +344,12 @@ export type Batch = {
   completed_rate: number;
   query_error_rate: number;
   by_skill: Record<string, { n: number; score: number }>;
-  by_task: Record<string, { n: number; score: number }>;
-  by_metric: Record<string, { n: number; score: number }>;
   avg_steps: number;
   avg_seconds: number;
   avg_prompt: number;
   cost: number | null;
   run_errors: number;
-  wall_seconds: number | null;
-  status: "running" | "done" | "stopped";
+  status: "queued" | "running" | "done" | "stopped" | "failed";
   total: number;
   tasks: Record<string, BatchTask>;
 };
@@ -337,28 +357,29 @@ export type Batch = {
 export type Batches = {
   splits: Record<Split, number>;
   categories: string[];
-  eval_modes: EvalMode[];
-  concurrency: number;
   batches: Batch[];
 };
 
 export const getBatches = () => get<Batches>("/batches");
 
 export const startBatch = (b: {
+  harness?: Harness;
   model: string;
   split: Split;
   task_category?: string;
   eval_mode?: EvalMode;
   privacy_aware_prompt?: boolean;
   limit_per_category?: number;
-  limit?: number;
+  /** Run exactly these tasks instead of a named set. */
+  task_ids?: string[];
 }) =>
   send<{ tag: string }>("POST", "/batches", {
+    harness: b.harness,
     model: b.model || undefined,
     split: b.split,
     task_category: b.task_category || "all",
     eval_mode: b.eval_mode ?? "aided",
     privacy_aware_prompt: Boolean(b.privacy_aware_prompt),
     limit_per_category: b.limit_per_category ?? 0,
-    limit: b.limit ?? 0,
+    task_ids: b.task_ids,
   });

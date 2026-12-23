@@ -54,7 +54,7 @@ export function cost(m: ModelOption, usage: Usage[]): number | null {
   return Math.round(total) / 1e6;
 }
 
-export const DEFAULT_PRICES: Record<string, [number, number, number]> = {
+const DEFAULT_PRICES: Record<string, [number, number, number]> = {
   "turing/gpt-5.4-mini": [0.675, 0.063, 4.05],
   "turing/gpt-5.6-terra": [1.8, 0.18, 10.8],
   "dashscope-intl/deepseek-v4.1-flash": [0.3, 0.03, 1.2],

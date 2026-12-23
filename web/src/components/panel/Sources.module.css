@@ -1,0 +1,35 @@
+/* 数据来源：上面是输入，下面是结果。选中一个节点，点亮它的上游 */
+.wrap { min-width: 0; }
+.lead { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
+.empty { display: grid; justify-items: center; gap: 10px; padding: 64px 24px; text-align: center; color: var(--muted-2); font-size: 13.5px; }
+.empty p { margin: 0; max-width: 300px; }
+.graph { position: relative; }
+.graph > svg { position: absolute; inset: 0; overflow: visible; }
+.graph g { transition: opacity var(--dur) var(--ease); }
+.edge { fill: none; stroke: #c4c4bd; stroke-width: 1.5; }
+.flow { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 5 9; animation: flow .7s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -14; } }
+.node { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 6px 11px; border: 1px solid var(--border-strong); border-radius: 12px; background: #fff; text-align: left; overflow: hidden; transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
+.node:hover { border-color: var(--accent); box-shadow: 0 6px 18px -8px rgba(13, 148, 136, .5); }
+.node > * { flex: none; max-width: 100%; line-height: 1.4; }
+.node small { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.node code { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-left: auto; font-size: 11px; color: var(--muted-2); }
+.node b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node em { font-style: normal; font-size: 11.5px; color: var(--muted-2); }
+.on, .on:hover { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px rgba(13, 148, 136, .14); }
+.graph .dim { opacity: .35 !important; }
+.detail { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.detail header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 14px; }
+.detail header b { overflow-wrap: anywhere; }
+.detail header small, .detail h3 small { color: var(--muted-2); font-weight: 400; }
+.detail h3 { margin: 16px 0 6px; font-size: 13px; font-weight: 600; }
+.detail pre { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+.inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.inputs button { max-width: 100%; border: 0; border-radius: 6px; padding: 2px 8px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inputs button:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+.table { border: 1px solid var(--border); border-radius: 10px; overflow: auto; max-height: 360px; }
+.table table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.table th { position: sticky; top: 0; background: var(--surface); text-align: left; font-weight: 600; }
+.table th, .table td { padding: 6px 10px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.table td { border-top: 1px solid var(--border); }
+.quiet { font-size: 12.5px; color: var(--muted-2); margin: 8px 0 0; }

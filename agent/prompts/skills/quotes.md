@@ -1,0 +1,3 @@
+# Quote policy and product limits
+
+Retrieve the quote and its line items. Resolve each Product2Id to Product2.Name using the relationship or a separate Product2 query. Never infer line products from the quote title. Sum quantities by product for per-order limits. If a product cannot be resolved, report the gap. Then find applicable knowledge articles by product, region and effective date. Validate quantities, list vs net unit prices, currency and approval thresholds. Compute total discount from summed list and net amounts over the same lines. Check line-level caps separately. Cite policy title and supporting values. Missing policy or a zero list price requires clarification before confirming compliance.

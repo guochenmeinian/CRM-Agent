@@ -71,7 +71,8 @@ def build_sqlite(target_path: Path, schema_defs: list[dict], source_db: Path) ->
             tmp_db = Path(tmp) / "build.sqlite"
             conn = sqlite3.connect(tmp_db)
             try:
-                conn.execute("PRAGMA journal_mode=WAL")
+                # Ship a single file readable by the runtime user without writable WAL sidecars.
+                conn.execute("PRAGMA journal_mode=DELETE")
                 conn.execute(
                     "CREATE TABLE _meta (table_name TEXT PRIMARY KEY, description TEXT, fields_json TEXT)"
                 )
@@ -118,7 +119,7 @@ def cmd_download(data_dir: Path, force: bool = False) -> None:
     data_dir.mkdir(parents=True, exist_ok=True)
     for fname in HF_FILES:
         dest = data_dir / fname
-        if dest.exists() and not force:
+        if dest.is_file() and dest.stat().st_size and not force:
             print(f"[skip] {dest} already exists ({dest.stat().st_size} bytes)")
             continue
         url = f"{HF_BASE}/{fname}"

@@ -1,18 +1,24 @@
-# 开发覆盖：挂载源码、热重载。make dev = docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build -V
+# make dev 自动准备本地数据后，使用此覆盖文件挂载源码并开启热重载。
 services:
   agent:
     build:
       target: build
     image: crm-lab-agent:dev
     restart: "no"
-    command: ["npx", "tsx", "watch", "src/index.ts"]
+    command: ["./node_modules/.bin/tsx", "watch", "--include", "prompts/**/*.md", "--include", "scripts/**/*.json", "src/index.ts"]
     environment:
       NODE_ENV: development
-    volumes: !override
+    volumes:
       - ./agent/src:/app/src
       - ./agent/test:/app/test
       - ./agent/scripts:/app/scripts
-      - ./data:/data
+      - ./agent/prompts:/app/prompts
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 12
 
   web:
     build:
@@ -29,4 +35,8 @@ services:
       - /app/node_modules
       - /app/.next
     healthcheck:
-      disable: true
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 10s
+      start_period: 30s
+      retries: 10

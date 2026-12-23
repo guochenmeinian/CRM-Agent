@@ -4,6 +4,12 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { AGENT_ROOT } from "../../config.js";
+
+type Revision = Pick<CrmTask, "idx" | "task" | "query" | "answer"> & { required: string };
+export const devRevisions: Record<number, Revision> = JSON.parse(
+  readFileSync(join(AGENT_ROOT, "scripts/reviewed_dev60.json"), "utf8"),
+);
 
 export const ORG_TYPES = ["b2b", "b2c"] as const;
 export type OrgType = (typeof ORG_TYPES)[number];
@@ -80,6 +86,7 @@ export const TASK_SKILL: Record<string, SkillGroup> = {
 };
 
 export interface CrmTask {
+  revisedFrom?: number;
   /** Unique composite key across the 4 splits: e.g. b2b_0000, b2b_interactive_0000 */
   id: string;
   /** Official integer task index in Salesforce/CRMArenaPro (0..2139) */
@@ -151,6 +158,7 @@ export function filterTasks(
 }
 
 export class CrmTasks {
+  private readonly revised = new Map<string, CrmTask>();
   private cache: Map<string, CrmTask> | null = null;
 
   constructor(readonly crmDir: string) {}
@@ -199,12 +207,26 @@ export class CrmTasks {
         });
       }
     }
+    for (const [source, revision] of Object.entries(devRevisions)) {
+      const base = map.get(`b2b_${source.padStart(4, "0")}`);
+      if (!base || base.task !== revision.task) continue;
+      const id = `b2b_${revision.idx}`;
+      if (map.has(id) || this.revised.has(id)) throw Error(`Duplicate revised task ${id}`);
+      const { required, ...fields } = revision;
+      this.revised.set(id, { ...base, ...fields, id, revisedFrom: base.idx, metadata: { ...base.metadata, required } });
+    }
     this.cache = map;
     return map;
   }
 
   get(id: string): CrmTask | undefined {
-    return this.load().get(id);
+    return this.load().get(id) ?? this.revised.get(id);
+  }
+
+  // Full-split evaluation uses list() and never includes local revisions.
+  catalog(split?: Split): CrmTask[] {
+    const official = this.list(split);
+    return split && split !== "b2b" ? official : official.concat([...this.revised.values()]);
   }
 
   list(split?: Split): CrmTask[] {

@@ -1,39 +1,41 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { type FuzzyReward, type RunRecord } from "@/lib/api";
+import { useEffect, useState, type RefObject } from "react";
+import { motion } from "motion/react";
+import ContextUsage from "./ContextUsage";
+import type { ContextStep, RunRecord } from "@/lib/api";
+import { sourcesOf } from "@/lib/sources";
 import { fmtMs, num } from "@/lib/tools";
 import Icon from "../ui/Icon";
 import Markdown from "../ui/Markdown";
 import { useCopy } from "./Chips";
 import { prose, stepsOf, type CodeStep } from "./Steps";
+import ResultChart from "./ResultChart";
 import Trace from "./Trace";
+import { useTyped } from "./useTyped";
 import s from "./Chat.module.css";
 
 export type Live = {
+  contextSteps?: ContextStep[];
   steps: CodeStep[];
-  reward: number | FuzzyReward | null;
-  score: number | null;
   error: string;
   started: number;
-  stage: string;
   runId: string;
   query: string;
-  free: boolean;
 };
 
-function formatRewardBadge(r: RunRecord): { text: string; ok: boolean } {
-  if (r.reward && typeof r.reward === "object") {
-    return {
-      text: `F1 ${r.reward.f1.toFixed(3)} · BLEU ${r.reward.bleu.toFixed(3)} · ROUGE-L ${r.reward.rouge["rouge-l"].toFixed(3)}`,
-      ok: r.reward.f1 > 0,
-    };
-  }
-  const sc = Number(r.score ?? 0);
-  return {
-    text: `${r.reward_metric}: reward = ${sc}`,
-    ok: sc >= 1,
-  };
+/** The score in words. The exact metrics are in the Score tab. */
+function verdict(r: RunRecord): { text: string; ok: boolean } {
+  const score = Number(r.score ?? 0);
+  if (r.reward && typeof r.reward === "object") return { text: `${Math.round(score * 100)}% word overlap with the expected answer`, ok: score > 0 };
+  return score >= 1 ? { text: "Correct", ok: true } : { text: "Wrong answer", ok: false };
+}
+
+/** A run that ended early has no answer. Show what it was writing. */
+function unfinished(r: RunRecord): string {
+  if (r.error === "Truncated response" || r.error === "Incomplete response") return "";
+  const last = r.traj?.at(-1);
+  return last?.role === "assistant" ? prose(last.text) : "";
 }
 
 export default function Turn({
@@ -41,15 +43,24 @@ export default function Turn({
   live,
   last,
   still,
+  seen,
   onTests,
   onLog,
+  onSources,
+  onRetry,
 }: {
   r: RunRecord | null;
   live: Live | null;
   last?: boolean;
+  /** The turn that was just running: it carries on from the live view. */
   still?: boolean;
+  /** How much of the answer has been shown, shared between the live and the finished turn. */
+  seen?: RefObject<number>;
   onTests: () => void;
   onLog: () => void;
+  /** Open the data behind this answer, at one result if given. */
+  onSources?: (id: string | null) => void;
+  onRetry?: () => void;
 }) {
   const done = !!r;
   const [now, setNow] = useState(Date.now());
@@ -68,30 +79,35 @@ export default function Turn({
   const draft = replying ? prose(tail.text) : "";
   const working = steps.some((st) => st.calls.length);
   const elapsed = r ? r.ms : now - (live?.started ?? now);
-  const reply = r ? (r.free ? r.answer : r.answer ? `\`${r.answer}\`` : "") : "";
+  const stopped = r?.error === "Stopped";
+  const reply = !r ? "" : !r.answer ? (r.error ? unfinished(r) : "") : r.free ? r.answer : `\`${r.answer}\``;
+  const shown = useTyped(done ? reply : draft, !done || !!still, seen);
+  const sources = r?.free ? sourcesOf([r.calls]).filter((x) => r.calls.some((c) => c.seq === x.call.seq)) : [];
   const waiting = !done && (!draft && !working);
-  const badge = r && !r.free && r.score != null ? formatRewardBadge(r) : null;
+  const badge = r && !r.free && r.score != null ? verdict(r) : null;
 
   return (
-    <article className={`${s.answer} ${r?.error ? s.answerError : ""}`}>
+    <article className={`${s.answer} ${still ? s.calm : ""}`}>
       <div className={s.answerHead}>
         {!done ? (
-          waiting && <span className={s.thinking}>Running CRM Agent…</span>
+          waiting && <span className={s.wait}><i className={s.orb} /><span className={s.thinking}>Reading the question…</span></span>
         ) : r.error ? (
-          <span className={`${s.badge} ${s.badgeWarn}`}>
-            <Icon name="alert" size={12} />
-            {r.error}
+          <span className={`${s.badge} ${stopped ? s.badgeQuiet : s.badgeWarn}`}>
+            <Icon name={stopped ? "stop" : "alert"} size={12} />
+            {stopped ? "Stopped by you" : "The run failed"}
           </span>
         ) : !r.completed && !r.free ? (
-          <span className={`${s.badge} ${s.badgeWarn}`}>No &lt;respond&gt; submitted</span>
+          <span className={`${s.badge} ${s.badgeWarn}`}>No answer submitted</span>
         ) : null}
       </div>
 
-      <Trace steps={steps} done={done} live={!!live} quiet={!!draft || waiting} elapsed={elapsed} />
+      <Trace steps={steps} done={done} live={!!live || !!still} quiet={!!draft || waiting} elapsed={elapsed} />
+
+      <ContextUsage rows={r?.agent_info?.contextSteps ?? live?.contextSteps} />
 
       {!done && draft && (
-        <div className={s.answerBody}>
-          <Markdown text={draft} />
+        <div className={`${s.answerBody} ${s.writing}`}>
+          <Markdown text={shown.text} />
         </div>
       )}
 
@@ -99,11 +115,24 @@ export default function Turn({
         <div className={live || still ? s.settled : s.reveal}>
           {reply && (
             <div className={s.answerBody}>
-              <Markdown text={reply} />
+              <Markdown text={shown.text} />
             </div>
           )}
-          {r.error && <div className={s.errBox}>{r.error}</div>}
-          {badge && (
+          {r.free && r.calls.filter(c => c.tool === "chart" && c.ok).map(c => <ResultChart key={c.seq} call={c} onSource={onSources} />)}
+          {sources.length > 0 && onSources && (
+            <div className={s.sources}>
+              <span>Built from</span>
+              {sources.map((x, i) => (
+                <motion.button key={x.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(0.4, i * 0.05) }} onClick={() => onSources(x.id)} title={x.title}>
+                  <Icon name={x.icon} size={12} />
+                  <span>{x.title}</span>
+                  {x.info.rows != null && <small>{num(x.info.rows)}</small>}
+                </motion.button>
+              ))}
+            </div>
+          )}
+          {r.error && !stopped && <div className={s.errBox}>{r.error}</div>}
+          {!shown.typing && badge && (
             <div className={s.effects}>
               <button className={`${s.effect} ${badge.ok ? s.effectOk : s.effectBad}`} onClick={onTests}>
                 <Icon name={badge.ok ? "check" : "alert"} size={12} />
@@ -111,29 +140,32 @@ export default function Turn({
               </button>
             </div>
           )}
-          <div className={s.actions}>
-            <button onClick={() => copy(r.answer || "")} disabled={!r.answer}>
+          {!shown.typing && <div className={s.actions}>
+            <button onClick={() => copy(r.answer || reply)} disabled={!reply}>
               <Icon name={copied ? "check" : "copy"} size={14} />
               {copied ? "Copied" : "Copy"}
             </button>
-            {last && (
-              <button onClick={onLog}>
-                <Icon name="layers" size={14} />
-                Trajectory
+            {last && r.error && onRetry && (
+              <button onClick={onRetry}>
+                <Icon name="refresh" size={14} />
+                Try again
               </button>
             )}
+            <button onClick={onLog}>
+              <Icon name="activity" size={14} />
+              Full log
+            </button>
             <small className={s.elapsed}>
               {[
                 fmtMs(r.ms),
-                `${r.steps} turns`,
-                `${r.tool_calls} tool calls`,
-                r.tokens ? `${num(r.tokens.prompt + r.tokens.output)} tokens` : "",
-                r.cost != null ? `$${r.cost.toFixed(4)}` : "",
+                `${r.steps} ${r.steps === 1 ? "step" : "steps"}`,
+                r.tokens?.prompt ? `${num(r.tokens.prompt + r.tokens.output)} tokens` : "",
+                r.cost ? `$${r.cost.toFixed(4)}` : "",
               ]
                 .filter(Boolean)
                 .join(" · ")}
             </small>
-          </div>
+          </div>}
         </div>
       )}
     </article>

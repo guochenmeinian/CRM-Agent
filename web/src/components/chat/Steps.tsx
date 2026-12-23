@@ -2,26 +2,38 @@
 
 import { useState } from "react";
 import type { Call, RunEvent, RunRecord } from "@/lib/api";
+import { tableOf } from "@/lib/sources";
 import { fmtMs } from "@/lib/tools";
 import Icon from "../ui/Icon";
 import styles from "./Steps.module.css";
 
-export type LiveCall = Pick<Call, "seq" | "tool" | "args" | "ok" | "ms" | "result"> & { pending?: boolean };
+export type LiveCall = Pick<Call, "seq" | "tool" | "args" | "ok" | "ms" | "result" | "lineage"> & { pending?: boolean };
 
 const TOOL_LABEL: Record<string, string> = {
-  describe_objects: "Inspect schema",
-  compute: "Compute",
-  load_skill: "Load skill",
-  read_result: "Read result",
+  query_crm_soql: "Salesforce SOQL Query",
+  issue_soql_query: "Salesforce SOQL Query",
+  search_crm_sosl: "Salesforce SOSL Search",
+  issue_sosl_query: "Salesforce SOSL Search",
+  search_knowledge_articles: "Search Knowledge (SOSL)",
+  search_products: "Search Products",
+  analyze_datasets: "DuckDB Dataset Analysis",
+  execute_sql: "SQL Analysis",
+  compute: "Calculate",
+  chart: "Draw Chart",
+  read_result: "Read Rows",
+  inspect_result: "Check Fields",
   SOQL: "Salesforce SOQL Query",
   SOSL: "Salesforce SOSL Search",
-  salesforce: "Salesforce Query",
 };
 
 export const prose = (t: string) => {
-  const thought = /<thought>([\s\S]*?)<\/thought>/i.exec(t);
+  const thought = /<thought>([\s\S]*?)(?:<\/thought>|$)/i.exec(t);
   if (thought) return thought[1].trim();
-  const resp = /<respond>([\s\S]*?)<\/respond>/i.exec(t);
+  // While streaming, the closing tag may be missing or cut. The check before the answer stays in the trajectory.
+  const answer = /<answer>([\s\S]*)/i.exec(t);
+  if (answer) return answer[1].replace(/<\/?[a-z]*>?\s*$/i, "").trim();
+  if (/^\s*<(c|ch|che|chec|check|check>[\s\S]*)?$/i.test(t)) return "";
+  const resp = /<respond>([\s\S]*?)(?:<\/respond>|$)/i.exec(t);
   if (resp) return resp[1].trim();
   return t
     .replace(/<tool>[\s\S]*?(<\/tool>|$)/gi, "")
@@ -53,7 +65,7 @@ export function applyEvent(steps: CodeStep[], e: RunEvent): CodeStep[] {
   };
   switch (e.type) {
     case "step_start":
-      return patch(e.step, (s) => s);
+      return patch(e.step, (s) => ({ ...s, text: "" }));
     case "text":
       return patch(e.step, (s) => ({ ...s, text: s.text + e.delta }));
     case "step_end":
@@ -66,7 +78,7 @@ export function applyEvent(steps: CodeStep[], e: RunEvent): CodeStep[] {
     case "tool_end":
       return patch(e.turn, (s) => ({
         ...s,
-        calls: s.calls.map((c) => (c.seq === e.seq ? { ...c, pending: false, ok: e.ok, ms: e.ms, result: e.preview } : c)),
+        calls: s.calls.map((c) => (c.seq === e.seq ? { ...c, pending: false, ok: e.ok, ms: e.ms, result: e.preview, args: e.args ?? c.args, lineage: e.lineage } : c)),
       }));
     default:
       return steps;
@@ -77,8 +89,8 @@ const LINES = 6;
 
 function formatArgs(c: LiveCall): string {
   if (typeof c.args.query === "string") return c.args.query;
-  const keys = Object.keys(c.args);
-  return keys.length ? JSON.stringify(c.args, null, 2) : "";
+  // Nested rules stay short here. The Sources panel shows them in full.
+  return Object.entries(c.args).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
 }
 
 function Output({ c }: { c: LiveCall }) {
@@ -90,25 +102,40 @@ function Output({ c }: { c: LiveCall }) {
       </div>
     );
   }
+  const table = c.ok ? tableOf(c.result) : null;
+  if (table && !open && table.columns.length > 1 && table.rows.length) {
+    const columns = table.columns.slice(0, 4);
+    return (
+      <div className={styles.out}>
+        <div className={styles.mini}>
+          <table>
+            <thead><tr>{columns.map((k) => <th key={k}>{k}</th>)}</tr></thead>
+            <tbody>{table.rows.slice(0, 3).map((r, i) => <tr key={i}>{columns.map((k, j) => <td key={k}>{r[j]}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+        <button onClick={() => setOpen(true)}>{table.total > 3 ? `${table.total.toLocaleString()} rows · ` : ""}Show raw result</button>
+      </div>
+    );
+  }
   const text = (c.result || "(no output)").replace(/\n+$/, "");
   const lines = text.split("\n");
-  const long = lines.length > LINES || text.length > 600;
+  const long = !!table || lines.length > LINES || text.length > 600;
   const head = lines.slice(0, LINES).join("\n").slice(0, 600);
   return (
     <div className={`${styles.out} ${c.ok ? "" : styles.outBad}`}>
       <pre>{long && !open ? `${head}…` : text}</pre>
-      {long && <button onClick={() => setOpen((v) => !v)}>{open ? "收起" : `展开 ${lines.length} 行`}</button>}
+      {long && <button onClick={() => setOpen((v) => !v)}>{open ? "Show less" : "Show all"}</button>}
     </div>
   );
 }
 
 function Exec({ c, said }: { c: LiveCall; said: string }) {
   const bad = !c.pending && !c.ok;
-  const title = TOOL_LABEL[c.tool] ?? c.tool ?? "Salesforce Query";
+  const title = TOOL_LABEL[c.tool] ?? c.tool?.replaceAll("_", " ") ?? "Salesforce Query";
   return (
     <li className={styles.step}>
       <span className={`${styles.dot} ${c.pending ? styles.dotLive : bad ? styles.dotBad : ""}`}>
-        {c.pending ? <i className={styles.ring} /> : <Icon name={bad ? "alert" : c.tool === "SOSL" ? "search" : "code"} size={11} />}
+        {c.pending ? <i className={styles.ring} /> : <Icon name={bad ? "alert" : c.tool === "SOSL" || /sosl|search/.test(c.tool) ? "search" : "code"} size={11} />}
       </span>
       <div className={styles.body}>
         <div className={styles.codeHead}>

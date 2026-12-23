@@ -2,6 +2,7 @@
  * Node client for scripts/crm_env.py: the official CRMArena-Pro environment (Salesforce org, simulated user,
  * Evaluator) as a JSONL RPC subprocess. One subprocess = one episode, mirroring the official runner.
  */
+import type { ToolDefinition } from "../../agent/tools/index.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -22,7 +23,12 @@ export const pythonEnv = () =>
     ),
   );
 
-export type Message = { role: string; content: string };
+export interface ToolCallMessage {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+export type Message = { role: string; content: string; tool_calls?: ToolCallMessage[]; tool_call_id?: string };
 export type EnvAction = { name: "execute" | "respond"; content: string };
 
 export interface EnvOpenParams {
@@ -38,8 +44,6 @@ export interface EnvOpenParams {
   instruction: string;
   max_turns?: number;
   max_user_turns?: number;
-  /** Also return parsed query rows (used by the opt-in extensions workspace). */
-  rows?: boolean;
 }
 
 export interface EnvOpened {
@@ -52,14 +56,17 @@ export interface EnvOpened {
   free: boolean;
   max_turns: number;
   schema: Array<{ object: string; fields: Record<string, string> }>;
-  /** Upstream ChatAgent.reset() messages: official system prompt + first user message. */
-  messages: Message[];
-  /** Upstream REACT_RULE_STRING, sent back after an unparseable model output. */
-  rule: string;
+  /** Definitions of the tools that tool() runs. */
+  tools: ToolDefinition[];
+  /** Task question (or the free-chat instruction) and its metadata, as upstream env.reset() returns them. */
+  query: string;
+  metadata: { required?: string; optional?: string | null };
+  /** Upstream rendering of this episode: ChatAgent.reset() messages and REACT_RULE_STRING. The runner checks that
+   * agent/prompts renders the same text. */
+  upstream: { messages: Message[]; rule: string };
 }
 
 export interface EnvStepResult {
-  rows?: Record<string, unknown>[] | null;
   observation: string;
   reward: unknown;
   done: boolean;
@@ -71,6 +78,8 @@ export interface EnvStepResult {
 export interface CrmEnv {
   open(params: EnvOpenParams): Promise<EnvOpened>;
   step(action: EnvAction): Promise<EnvStepResult>;
+  /** One read-only tool call outside the official step protocol. Calls may overlap. */
+  tool(name: string, args: Record<string, unknown>): Promise<{ value?: unknown; error?: string }>;
   close(): Promise<void>;
 }
 
@@ -136,6 +145,10 @@ export class CrmEnvironment implements CrmEnv {
 
   step(action: EnvAction) {
     return this.call<EnvStepResult>("step", { action });
+  }
+
+  tool(name: string, args: Record<string, unknown>) {
+    return this.call<{ value?: unknown; error?: string }>("tool", { name, arguments: args });
   }
 
   async close() {

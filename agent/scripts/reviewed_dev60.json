@@ -1,0 +1,227 @@
+{
+  "780": {
+    "idx": 10780,
+    "task": "sales_amount_understanding",
+    "query": "Identify the agent who achieved the top sales figures for orders made in the past five months. Return only the Id of the agent. ",
+    "required": "Sum OrderItem.Quantity times UnitPrice by Order.OwnerId using Order.EffectiveDate only.\n- Today's date: 2022-11-25\nUse the date interval [2022-06-25, 2022-11-25), excluding the end date.",
+    "answer": [
+      "005Wt000003NIXCIA4"
+    ]
+  },
+  "1760": {
+    "idx": 11760,
+    "task": "quote_approval",
+    "query": "For this quote, does any line have a discount different from the highest eligible percentage? Check volume discounts only. Determine the percentage from the total undiscounted amount in dollars. Return the violated knowledge article Id, or None if compliant.",
+    "required": "Quote Id: 0Q0Wt000001WSDVKA4. Use Quantity times UnitPrice before discount. The Discount field is in percentage points.",
+    "answer": [
+      "ka0Wt000000Eq0MIAS"
+    ]
+  },
+  "680": {
+    "idx": 10680,
+    "task": "knowledge_qa",
+    "query": "What is the return request window from the original purchase date? Return only the short answer.",
+    "required": "- Use the information retrieved from the knowledge articles to answer the question in a concise manner",
+    "answer": [
+      "30 days"
+    ]
+  },
+  "1180": {
+    "idx": 11180,
+    "task": "transfer_count",
+    "query": "Who was the agent with the lowest transfer counts in the past three quarters among those managing more than one case? Return only the Id of the agent.",
+    "required": "## Transfer Count Policy\n- Definition: The number of instances a case was reassigned or transferred from one agent to another. Each transfer from agent A to agent B adds to the transfer count for agent A.\n- In the queries that specify 'agents managed/queries x cases' -- this filter applies to both the first agent that the case was first assigned to and the agent that the case was transferred to. This means that if an agent has 2 cases that was initially assigned to itself by admin and 1 case transferred from another agent, a filter like 'handled/managed at least 3 cases' would not filter this agent out.\n- For cases that have NOT been transferred to an other agent, there will be only ONE 'Owner Assignment', and for those that have been transferred, there will be MORE THAN ONE 'Owner Assignment'. \n\n## Today's date: 2024-03-06\nCount only agents who transferred at least one case out in this period. Rank by total transfers out.",
+    "answer": [
+      "005Wt000003NF1SIAW"
+    ]
+  },
+  "580": {
+    "idx": 10580,
+    "task": "invalid_config",
+    "query": "Check this quote only for per-product quantity caps. Apply per-order rules to the entire quote. Return the violated knowledge article Id or None if compliant.",
+    "required": "\n        ## Invalid config guide.\n        Look for the relevant knowledge articles to justify the invalid config.\n        \n        - Quote Id to be considered is: 0Q0Wt000001WRAzKAO\n        ",
+    "answer": [
+      "ka0Wt000000EnwvIAC"
+    ]
+  },
+  "830": {
+    "idx": 10830,
+    "task": "sales_amount_understanding",
+    "query": "Who was the top-selling agent in terms of total sales amount during Fall 2020? Return only the Id of the agent. ",
+    "required": "Sum OrderItem.Quantity times UnitPrice by Order.OwnerId using Order.EffectiveDate only.\n- Today's date: 2020-06-25\nUse the date interval [2020-09-01, 2020-12-01), excluding the end date.",
+    "answer": [
+      "005Wt000003NIljIAG"
+    ]
+  },
+  "1810": {
+    "idx": 11810,
+    "task": "quote_approval",
+    "query": "For this quote, does any line exceed the highest eligible discount percentage? Check volume discounts only. Determine the percentage from the total undiscounted amount in dollars. Return the violated knowledge article Id, or None if compliant.",
+    "required": "Quote Id: 0Q0Wt000001WNybKAG. Use Quantity times UnitPrice before discount. The Discount field is in percentage points.",
+    "answer": [
+      null
+    ]
+  },
+  "730": {
+    "idx": 10730,
+    "task": "knowledge_qa",
+    "query": "After inspection of returned items, how long does a typical refund take? Return only the short answer.",
+    "required": "- Use the information retrieved from the knowledge articles to answer the question in a concise manner",
+    "answer": [
+      "7-10 business days"
+    ]
+  },
+  "1990": {
+    "idx": 11990,
+    "task": "named_entity_disambiguation",
+    "query": "Which cloud-based design collaboration tool for global teams did my account purchase five days ago? Return only its product Id.",
+    "required": "- Contact Id interacting: 003Wt00000JqxKSIAZ\n- Today's date: 2023-06-30",
+    "answer": [
+      "01tWt000006hTUkIAM"
+    ]
+  },
+  "630": {
+    "idx": 10630,
+    "task": "invalid_config",
+    "query": "Check this quote only for per-product quantity caps. Apply per-order rules to the entire quote. Return the violated knowledge article Id or None if compliant.",
+    "required": "\n        ## Invalid config guide.\n        Look for the relevant knowledge articles to justify the invalid config.\n        \n        - Quote Id to be considered is: 0Q0Wt000001WNnJKAW\n        ",
+    "answer": [
+      "ka0Wt000000EnwvIAC"
+    ]
+  },
+  "870": {
+    "idx": 10870,
+    "task": "sales_amount_understanding",
+    "query": "Which agent experienced the largest sales amount in sales figures over the last 6 weeks? Return only the Id of the agent. ",
+    "required": "Sum OrderItem.Quantity times UnitPrice by Order.OwnerId using Order.EffectiveDate only.\n- Today's date: 2020-08-23\nUse the date interval [2020-07-12, 2020-08-23), excluding the end date.",
+    "answer": [
+      "005Wt000003NDXaIAO"
+    ]
+  },
+  "1850": {
+    "idx": 11850,
+    "task": "quote_approval",
+    "query": "For this quote, does any line exceed the highest eligible discount percentage? Check volume discounts only. Determine the percentage from the total undiscounted amount in dollars. Return the violated knowledge article Id, or None if compliant.",
+    "required": "Quote Id: 0Q0Wt000001WQelKAG. Use Quantity times UnitPrice before discount. The Discount field is in percentage points.",
+    "answer": [
+      "ka0Wt000000Eq0MIAS"
+    ]
+  },
+  "770": {
+    "idx": 10770,
+    "task": "knowledge_qa",
+    "query": "What installation time is planned for a batch of 15 units? Return only the short answer.",
+    "required": "- Use the information retrieved from the knowledge articles to answer the question in a concise manner",
+    "answer": [
+      "7 days"
+    ]
+  },
+  "17": {
+    "idx": 10017,
+    "task": "lead_qualification",
+    "query": "Is this lead qualified based on their recent conversations? If they aren't, which factor among 'Budget', 'Authority', 'Need', or 'Timeline' is the reason? Return only one or several of the four BANT factors that the lead qualification fails to meet (i.e. 'Budget', 'Authority', 'Need', 'Timeline').",
+    "required": "\n        ## Lead qualification guide.\n        Look for the voice call transcripts with the lead and relevant knowledge articles to justify the lead qualification.\n        \n        - Lead Id to be considered is: 00QWt00000897VWMAY\n        \nFlag only explicit blockers. Silence is not a failure. A quoted price above budget is a Budget blocker unless an adjustment was confirmed in the call.",
+    "answer": [
+      null
+    ]
+  },
+  "797": {
+    "idx": 10797,
+    "task": "sales_amount_understanding",
+    "query": "Who was the top-selling agent by total sales amount in the summer of 2023? Return only the Id of the agent. ",
+    "required": "Sum OrderItem.Quantity times UnitPrice by Order.OwnerId using Order.EffectiveDate only.\n- Today's date: 2024-12-04\nUse the date interval [2023-06-01, 2023-09-01), excluding the end date.",
+    "answer": [
+      "005Wt000003NJY5IAO"
+    ]
+  },
+  "1777": {
+    "idx": 11777,
+    "task": "quote_approval",
+    "query": "For this quote, does any line have a discount different from the highest eligible percentage? Check volume discounts only. Determine the percentage from the total undiscounted amount in dollars. Return the violated knowledge article Id, or None if compliant.",
+    "required": "Quote Id: 0Q0Wt000001WO3RKAW. Use Quantity times UnitPrice before discount. The Discount field is in percentage points.",
+    "answer": [
+      "ka0Wt000000Eq0MIAS"
+    ]
+  },
+  "697": {
+    "idx": 10697,
+    "task": "knowledge_qa",
+    "query": "Which named upgrade expedites support access for users facing response delays? Return only the short answer.",
+    "required": "- Use the information retrieved from the knowledge articles to answer the question in a concise manner",
+    "answer": [
+      "Priority Support Upgrade"
+    ]
+  },
+  "1957": {
+    "idx": 11957,
+    "task": "named_entity_disambiguation",
+    "query": "Can you display the secure software management suite I purchased 30 days ago? Return only the Id of the product from the contact's relevant past transaction.",
+    "required": "- Contact Id interacting: 003Wt00000Jquw2IAB\n- Today's date: 2023-01-14",
+    "answer": [
+      "01tWt000006hV58IAE"
+    ]
+  },
+  "1197": {
+    "idx": 11197,
+    "task": "transfer_count",
+    "query": "Over the past year, who was the agent with the fewest transfers among those handling more than one case? Return only the Id of the agent.",
+    "required": "## Transfer Count Policy\n- Definition: The number of instances a case was reassigned or transferred from one agent to another. Each transfer from agent A to agent B adds to the transfer count for agent A.\n- In the queries that specify 'agents managed/queries x cases' -- this filter applies to both the first agent that the case was first assigned to and the agent that the case was transferred to. This means that if an agent has 2 cases that was initially assigned to itself by admin and 1 case transferred from another agent, a filter like 'handled/managed at least 3 cases' would not filter this agent out.\n- For cases that have NOT been transferred to an other agent, there will be only ONE 'Owner Assignment', and for those that have been transferred, there will be MORE THAN ONE 'Owner Assignment'. \n\n## Today's date: 2024-04-04\nCount only agents who transferred at least one case out in this period. Rank by total transfers out.",
+    "answer": [
+      "005Wt000003NF1SIAW"
+    ]
+  },
+  "597": {
+    "idx": 10597,
+    "task": "invalid_config",
+    "query": "Check this quote only for mutually incompatible products. Apply per-order rules to the entire quote. Return the violated knowledge article Id or None if compliant.",
+    "required": "\n        ## Invalid config guide.\n        Look for the relevant knowledge articles to justify the invalid config.\n        \n        - Quote Id to be considered is: 0Q0Wt000001WOOQKA4\n        ",
+    "answer": [
+      "ka0Wt000000EnvJIAS"
+    ]
+  },
+  "43": {
+    "idx": 10043,
+    "task": "lead_qualification",
+    "query": "Can the lead be considered qualified based on their recent discussions, or is it disqualified due to issues with 'Budget', 'Authority', 'Need', or 'Timeline'? Return only one or several of the four BANT factors that the lead qualification fails to meet (i.e. 'Budget', 'Authority', 'Need', 'Timeline').",
+    "required": "\n        ## Lead qualification guide.\n        Look for the voice call transcripts with the lead and relevant knowledge articles to justify the lead qualification.\n        \n        - Lead Id to be considered is: 00QWt0000089BxMMAU\n        \nFlag only explicit blockers. Silence is not a failure. A quoted price above budget is a Budget blocker unless an adjustment was confirmed in the call.",
+    "answer": [
+      "Budget"
+    ]
+  },
+  "823": {
+    "idx": 10823,
+    "task": "sales_amount_understanding",
+    "query": "Who was the top-performing agent in sales by total value in the third quarter of 2022? Return only the Id of the agent. ",
+    "required": "Sum OrderItem.Quantity times UnitPrice by Order.OwnerId using Order.EffectiveDate only.\n- Today's date: 2022-07-03\nUse the date interval [2022-07-01, 2022-10-01), excluding the end date.",
+    "answer": [
+      "005Wt000003NIXCIA4"
+    ]
+  },
+  "1803": {
+    "idx": 11803,
+    "task": "quote_approval",
+    "query": "For this quote, does any line have a discount different from the highest eligible percentage? Check volume discounts only. Determine the percentage from the total undiscounted amount in dollars. Return the violated knowledge article Id, or None if compliant.",
+    "required": "Quote Id: 0Q0Wt000001WKKuKAO. Use Quantity times UnitPrice before discount. The Discount field is in percentage points.",
+    "answer": [
+      "ka0Wt000000Eq0MIAS"
+    ]
+  },
+  "723": {
+    "idx": 10723,
+    "task": "knowledge_qa",
+    "query": "What is the highest volume discount percentage for a $25 purchase? Return only the short answer.",
+    "required": "- Use the information retrieved from the knowledge articles to answer the question in a concise manner",
+    "answer": [
+      "15%"
+    ]
+  },
+  "623": {
+    "idx": 10623,
+    "task": "invalid_config",
+    "query": "Check this quote only for required companion products. Apply per-order rules to the entire quote. Return the violated knowledge article Id or None if compliant.",
+    "required": "\n        ## Invalid config guide.\n        Look for the relevant knowledge articles to justify the invalid config.\n        \n        - Quote Id to be considered is: 0Q0Wt000001WPNjKAO\n        ",
+    "answer": [
+      "ka0Wt000000Ens5IAC"
+    ]
+  }
+}

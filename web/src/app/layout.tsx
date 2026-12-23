@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
+import Motion from "@/components/ui/Motion";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "CRM Agent · LangGraph",
-  description: "Salesforce CRMArena-Pro Benchmark Evaluation & Sandbox Workbench",
+  title: "CRM Agent",
+  description: "Salesforce CRMArena-Pro chat and evaluation",
 };
 
 export default function RootLayout({
@@ -11,7 +12,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body><Motion>{children}</Motion></body>
     </html>
   );
 }

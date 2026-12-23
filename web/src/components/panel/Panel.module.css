@@ -27,7 +27,7 @@
 /* 题目页 */
 .task { display: flex; flex-direction: column; gap: 16px; }
 .instruction { margin: 0; font-size: 15px; line-height: 1.6; font-weight: 600; }
-.meta { margin: 0; display: grid; grid-template-columns: 56px 1fr; gap: 8px 12px; font-size: 13px; }
+.meta { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 12px; font-size: 13px; }
 .meta dt { color: var(--muted-2); }
 .meta dd { margin: 0; color: var(--ink); word-break: break-word; }
 .meta code { font-size: 12px; }
@@ -42,3 +42,9 @@
  .grip{left:-8px}
  .grip::after{top:46%;bottom:46%;border-radius:2px;background:var(--border-strong)}
 }
+.long h3 { margin: 0 0 4px; font-size: 13px; font-weight: 400; color: var(--muted-2); }
+.long p { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tabs button { position: relative; }
+.tabs button span { position: relative; }
+.tabs .tabOn, .tabs .tabOn:hover { background: transparent; }
+.tabPill { position: absolute; inset: 0; border-radius: var(--pill); background: var(--ink); }

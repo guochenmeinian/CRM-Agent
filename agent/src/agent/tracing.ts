@@ -1,9 +1,8 @@
 /**
- * One Langfuse observation per graph node. Records sizes and outcomes only: full Salesforce rows, model messages
- * and credentials stay out of spans (they are in the run record).
+ * One Langfuse observation per graph node. Spans hold sizes and outcomes, never rows, messages or credentials.
  *
  *   agent   → generation (model name, token usage)
- *   tools   → tool, named SOQL / SOSL / read_result … (ok, result length, error code)
+ *   tools   → tool, named SOQL / SOSL or the tools called (ok, result length, error code)
  *   guard / respond → span (WARNING when the action was rejected)
  */
 import { attrs, fail, inSpan } from "../obs/trace.js";
@@ -28,7 +27,8 @@ export function traced(
     return inSpan(tool ?? name, input, async (span) => {
       const update = await node(s);
       const usage = update.usage?.[0];
-      const call = update.calls?.[0];
+      const calls = update.calls ?? [];
+      const failed = calls.find((c) => !c.ok);
       const rejected = name === "guard" && Boolean(update.end);
       span.setAttributes(
         attrs({
@@ -41,14 +41,15 @@ export function traced(
           "langfuse.observation.output": {
             action: update.action?.name,
             done: update.done,
-            ok: call?.ok,
-            resultChars: call?.result.length,
+            ok: calls.length ? !failed : undefined,
+            calls: calls.length || undefined,
+            resultChars: calls.length ? calls.reduce((n, c) => n + c.result.length, 0) : undefined,
             rejected: rejected || undefined,
-            errorCode: call && !call.ok ? call.result.match(/^[A-Z_]+(?=:)/)?.[0] : undefined,
+            errorCode: failed?.result.match(/\b[A-Z]+_[A-Z_]+(?=:)/)?.[0],
           },
         }),
       );
-      if (call && !call.ok) fail(span, `${tool} failed`);
+      if (failed) fail(span, `${tool} failed`);
       if (rejected) span.setAttribute("langfuse.observation.level", "WARNING");
       return update;
     });

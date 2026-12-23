@@ -1,9 +1,7 @@
-/**
- * Run record store (shared by single-task runs, batch evaluations, and interactive sessions).
- */
+/** Run records of chats, single tasks and batches. */
 import { stamp, type Db } from "./db.js";
 
-export const SUMMARY_KEYS = [
+const SUMMARY_KEYS = [
   "run_id",
   "task_id",
   "idx",
@@ -17,7 +15,6 @@ export const SUMMARY_KEYS = [
   "eval_mode",
   "privacy_aware_prompt",
   "harness",
-  "extensions",
   "model",
   "score",
   "reward",
@@ -40,7 +37,7 @@ export const SUMMARY_KEYS = [
   "trace_id",
 ] as const;
 
-export const HEX_ID = /^[0-9a-f]{32}$/;
+const HEX_ID = /^[0-9a-f]{32}$/;
 
 export type RunRecord = Record<string, any> & { run_id: string; task_id: string };
 
@@ -99,7 +96,7 @@ export class RunStore {
 
   async latestByTask(tag = ""): Promise<Map<string, RunRecord>> {
     const latest = new Map<string, RunRecord>();
-    for (const r of await this.list("", tag, 0)) if (!r.free && !latest.has(r.task_id)) latest.set(r.task_id, r);
+    for (const r of await this.list("", tag, 0)) if (!r.free && r.score != null && !latest.has(r.task_id)) latest.set(r.task_id, r);
     return latest;
   }
 

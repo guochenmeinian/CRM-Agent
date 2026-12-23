@@ -1,18 +1,16 @@
 /**
- * 持久存储（Postgres）。一道题的一次运行是一个 session（kind = eval），网页上的单次运行和批量评测都存在这里。
+ * 运行记录与批次（Postgres；没有数据库时用同接口的 MemoryDb）。
  *
- *   sessions    一次运行。头部列（domain 存数据集划分、题目、模型、批次 tag、是否通过）用来列表和筛选；
- *                 summary：列表要显示的指标；state：其余全部（指令、system prompt）
- *   messages    一次运行的两条：user 是指令，assistant 是答案、代码执行记录、transcript、测试结果和改动
- *   tool_calls  assistant 消息里的每次工具调用拆成一行，方便统计（哪个工具出错最多…）
- *   batches     一批评测的报告（配置 + 汇总 + 逐题结果），一个 tag 一份
+ *   sessions    一次运行：头部列用于筛选，summary 是列表要显示的指标，state 是指令和 system prompt
+ *   messages    每次运行两条：user 是指令，assistant 是答案、工具调用、轨迹和判分
+ *   tool_calls  工具调用逐行拆开，便于用 SQL 统计
+ *   batches     每个 tag 一份报告：配置、汇总、逐题结果，排队中的任务存在 report.job
  *
- * 一次保存在一个事务里：头部和 state 覆盖写，新消息追加。服务中途崩了，要么整次保存生效，要么都不生效。
- * 测试用 MemoryDb（同一个接口，数据过一遍 JSON，和存进 jsonb 再读出来一样）。
+ * 一次保存在一个事务里：头部和 state 覆盖写，消息只追加。
  */
 import pg from "pg";
 
-export type Kind = "chat" | "eval";
+export type Kind = "eval";
 export type Message = Record<string, any>;
 
 export interface SessionHead {
@@ -38,7 +36,10 @@ export interface Session {
 
 export interface SessionQuery { kind: Kind; taskId?: string; tag?: string; limit?: number }
 
+export type BatchConsumer = (report: Record<string, any>) => Promise<void>;
+
 export interface Db {
+  consumeNextBatch(consume: BatchConsumer): Promise<boolean>;
   saveSession(head: SessionHead, summary: Record<string, unknown>, state: Record<string, unknown>, messages: Message[]): Promise<void>;
   getSession(id: string): Promise<Session | null>;
   /** 新的在前；limit 0 = 不限。不带 state 和 messages */
@@ -47,8 +48,6 @@ export interface Db {
 
   saveBatch(tag: string, report: Record<string, unknown>): Promise<void>;
   listBatches(): Promise<Array<Record<string, any>>>;
-
-
   close(): Promise<void>;
 }
 
@@ -84,7 +83,6 @@ create table if not exists sessions (
   created_at timestamptz not null,
   updated_at timestamptz not null
 );
-alter table sessions drop column if exists harness;
 create index if not exists sessions_kind_created on sessions (kind, created_at desc);
 create index if not exists sessions_task on sessions (task_id);
 create index if not exists sessions_tag on sessions (tag);
@@ -102,10 +100,8 @@ create table if not exists tool_calls (
   session_id text not null references sessions (id) on delete cascade,
   message_seq int not null,
   n int not null,
-  agent text,
   tool text not null,
   ok boolean not null,
-  rejected boolean not null default false,
   ms int not null default 0,
   args jsonb,
   result text,
@@ -118,7 +114,7 @@ create table if not exists batches (
   report jsonb not null,
   created_at timestamptz not null default now()
 );
-
+create index if not exists batches_pending on batches (created_at, tag) where report ? 'job';
 `;
 
 const HEAD_COLS = "id, kind, domain, task_id, model, tag, title, turns, passed, created_at, updated_at";
@@ -132,7 +128,7 @@ export class PgDb implements Db {
   private readonly pool: pg.Pool;
   constructor(url: string) { this.pool = new pg.Pool({ connectionString: url, max: 10 }); }
 
-  /** 建表（幂等）。连不上就抛错：别悄悄退回内存，重启就丢数据 */
+  /** 建表（幂等），连不上就抛错 */
   async init(): Promise<this> {
     await this.pool.query(SCHEMA);
     return this;
@@ -158,9 +154,9 @@ export class PgDb implements Db {
           [head.id, seq, m.role ?? "", JSON.stringify(m), m.at ?? head.updated_at]);
       }
       for (const { seq, n, c: call } of callRows(messages, from)) {
-        await c.query(`insert into tool_calls (session_id, message_seq, n, agent, tool, ok, rejected, ms, args, result)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [head.id, seq, n, call.agent ?? null, call.tool, !!call.ok, !!call.rejected, Math.round(call.ms ?? 0),
+        await c.query(`insert into tool_calls (session_id, message_seq, n, tool, ok, ms, args, result)
+          values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [head.id, seq, n, call.tool, !!call.ok, Math.round(call.ms ?? 0),
             JSON.stringify(call.args ?? {}), call.result ?? null]);
       }
       await c.query("commit");
@@ -192,9 +188,34 @@ export class PgDb implements Db {
 
   async deleteSession(id: string) { await this.pool.query("delete from sessions where id = $1", [id]); }
 
+  // One web batch at a time across API replicas. Keep a session lock, never a
+  // transaction, open during inference. A crashed process loses the lock.
+  async consumeNextBatch(consume: BatchConsumer) {
+    const c = await this.pool.connect();
+    let locked = false;
+    try {
+      const { rows } = await c.query("select pg_try_advisory_lock(78123, 1) as acquired");
+      locked = rows[0].acquired;
+      if (!locked) return false;
+      const next = await c.query(`select report from batches where report ? 'job'
+        order by created_at, tag limit 1`);
+      if (!next.rows.length) return false;
+      await consume(next.rows[0].report);
+      return true;
+    } finally {
+      try {
+        if (locked) await c.query("select pg_advisory_unlock(78123, 1)");
+        c.release();
+      } catch (error) {
+        c.release(true);
+        throw error;
+      }
+    }
+  }
+
   async saveBatch(tag: string, report: Record<string, unknown>) {
     await this.pool.query(`insert into batches (tag, report, created_at) values ($1, $2, now())
-      on conflict (tag) do update set report = excluded.report, created_at = excluded.created_at`, [tag, JSON.stringify(report)]);
+      on conflict (tag) do update set report = excluded.report`, [tag, JSON.stringify(report)]);
   }
 
   async listBatches() {
@@ -208,20 +229,27 @@ export class PgDb implements Db {
 // ------------------------------------------------------------------ 内存（测试）
 export class MemoryDb implements Db {
   private readonly sessions = new Map<string, Session>();
+  private consuming = false;
+  async consumeNextBatch(consume: BatchConsumer) {
+    if (this.consuming) return false;
+    this.consuming = true;
+    try {
+      const next = Array.from(this.batches.values()).find(b => b.report.job)?.report;
+      if (!next) return false;
+      await consume(clone(next));
+      return true;
+    } finally {
+      this.consuming = false;
+    }
+  }
   private readonly batches = new Map<string, { report: Record<string, unknown>; at: number }>();
-  /** 拆出来的工具调用（和 Postgres 的 tool_calls 表一样），测试可以查 */
-  readonly toolCalls: Array<{ session_id: string; message_seq: number; n: number; tool: string; ok: boolean; agent: string | null }> = [];
   private n = 0;
 
   async saveSession(head: SessionHead, summary: Record<string, unknown>, state: Record<string, unknown>, messages: Message[]) {
     const old = this.sessions.get(head.id);
-    const from = old?.messages.length ?? 0;
-    const kept = old ? old.messages : [];
+    const kept = old?.messages ?? [];
     this.sessions.set(head.id, { head: clone(head), summary: clone(summary), state: clone(state),
-      messages: [...kept, ...clone(messages.slice(from))] });
-    for (const { seq, n, c } of callRows(messages, from)) {
-      this.toolCalls.push({ session_id: head.id, message_seq: seq, n, tool: c.tool, ok: !!c.ok, agent: c.agent ?? null });
-    }
+      messages: [...kept, ...clone(messages.slice(kept.length))] });
   }
 
   async getSession(id: string) { const s = this.sessions.get(id); return s ? clone(s) : null; }
@@ -236,7 +264,6 @@ export class MemoryDb implements Db {
 
   async deleteSession(id: string) {
     this.sessions.delete(id);
-    for (let i = this.toolCalls.length - 1; i >= 0; i--) if (this.toolCalls[i].session_id === id) this.toolCalls.splice(i, 1);
   }
 
   async saveBatch(tag: string, report: Record<string, unknown>) { this.batches.set(tag, { report: clone(report), at: ++this.n }); }

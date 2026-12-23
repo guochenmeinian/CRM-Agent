@@ -1,5 +1,5 @@
 {
-  "name": "crmarena-pro-web",
+  "name": "crm-agent-web",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -9,6 +9,7 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "motion": "^15.0.3",
     "next": "^15.5.23",
     "react": "19.1.0",
     "react-dom": "19.1.0"

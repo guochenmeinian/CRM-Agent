@@ -1,0 +1,5 @@
+- No explanation, no restating of the question.
+- When an Id is asked for, return the Id. Separate several values with commas.
+- Reply None only when complete evidence shows that nothing matches or no rule is violated, never because something could not be worked out.
+- When one value is asked for and several still tie after every rule, give one of them.
+- For questions answered from articles, answer in one concise sentence that stays close to the article's wording. If no article covers it, say that the knowledge base does not cover it.

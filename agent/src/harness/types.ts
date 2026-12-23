@@ -1,6 +1,11 @@
-/** The one harness: official CRMArena-Pro ReAct on LangGraph. Older records may say langgraph-react-baseline-v1. */
-export const HARNESS = "crmarena-react";
+export const PI = "crm-pi" as const;
+export const CORE = "crm-core" as const;
+export const BASELINE = "crmarena-react" as const;
+export type Harness = typeof PI | typeof CORE | typeof BASELINE;
+export const isHarness = (v: unknown): v is Harness => v === PI || v === CORE || v === BASELINE;
+
 import type { ModelOption, Usage } from "../models.js";
+import type { Message } from "../sandbox/crm/environment.js";
 import type { CrmTask, EvalMode } from "../sandbox/crm/tasks.js";
 import type { Emit, ToolCall } from "../sandbox/types.js";
 
@@ -27,18 +32,21 @@ export interface HarnessResult {
   calls: ToolCall[];
   usage: Usage[];
   prompt: string;
-  traj: Array<{ role: string; content: string }>;
+  traj: Message[];
 }
 
 export interface HarnessParams {
+  harness: Harness;
   evalMode?: EvalMode;
   privacyAwarePrompt?: boolean;
   /** Free chat: a user instruction instead of the benchmark task (no reward). */
   instruction?: string;
   /** Checkpoint thread: continue this conversation if it exists, else start it. */
   thread?: string;
-  /** Opt-in local tools and paged results (off = exact upstream baseline). */
-  extensions?: boolean;
+  /** Emit the reply while it is generated. Used when someone is watching the run. */
+  stream?: boolean;
+  /** Aborted when the user stops the run. */
+  signal?: AbortSignal;
 }
 
 export type HarnessRunner = (

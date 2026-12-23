@@ -1,37 +1,30 @@
 "use client";
 
-import { useEffect, useState, type PointerEvent } from "react";
-import { METRIC_LABEL, SKILL_LABEL, SPLIT_LABEL, type OrgType, type RunRecord, type TaskDetail } from "@/lib/api";
+import { useLayoutEffect, useState, type PointerEvent, type ReactNode } from "react";
+import { motion } from "motion/react";
 import { clampPanel, PANEL_KEY, panelWidth, savePanelWidth } from "@/lib/panel";
 import Icon from "../ui/Icon";
-import Db from "./Db";
-import Verify from "./Verify";
 import s from "./Panel.module.css";
 
-export type PanelTab = "task" | "data" | "tests";
+export type Tab<T extends string> = { id: T; label: string; body: ReactNode };
 
-export default function Panel({
-  task,
-  orgType,
-  graded,
-  record,
-  tab,
-  onTab,
-  onClose,
-  trace,
-}: {
-  task: TaskDetail;
-  orgType: OrgType;
-  graded: boolean;
-  record: RunRecord | null;
-  trace?: string | null;
-  tab: PanelTab;
-  onTab: (t: PanelTab) => void;
+/** The resizable inspector on the right. The page decides which tabs it has. */
+export default function Panel<T extends string>({ tabs, tab, onTab, onClose, trace }: {
+  tabs: Tab<T>[];
+  tab: T;
+  onTab: (t: T) => void;
   onClose: () => void;
+  trace?: string | null;
 }) {
-  const [w, setW] = useState(panelWidth);
-  useEffect(() => {
-    const fit = () => setW(panelWidth());
+  // The server does not know the window, so the first render uses fixed sizes.
+  const [w, setW] = useState(440);
+  const [max, setMax] = useState(720);
+  useLayoutEffect(() => {
+    const fit = () => {
+      setW(panelWidth());
+      setMax(clampPanel(Infinity));
+    };
+    fit();
     window.addEventListener("resize", fit);
     const t = setTimeout(fit, 250);
     return () => {
@@ -58,12 +51,7 @@ export default function Panel({
     el.addEventListener("pointercancel", up);
   };
 
-  if (!graded) tab = "data";
-  const tabBtn = (t: PanelTab, label: string) => (
-    <button className={tab === t ? s.tabOn : ""} onClick={() => onTab(t)}>
-      {label}
-    </button>
-  );
+  const shown = tabs.find((t) => t.id === tab) ?? tabs[0];
 
   return (
     <aside className={s.panel} style={{ width: w }}>
@@ -79,7 +67,7 @@ export default function Panel({
         aria-label="Resize inspector"
         aria-valuenow={w}
         aria-valuemin={340}
-        aria-valuemax={clampPanel(Infinity)}
+        aria-valuemax={max}
         onKeyDown={(e) => {
           if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
           e.preventDefault();
@@ -91,9 +79,12 @@ export default function Panel({
       />
       <div className={s.head}>
         <div className={s.tabs}>
-          {graded && tabBtn("task", "Task Metadata")}
-          {tabBtn("data", `${orgType.toUpperCase()} Objects`)}
-          {graded && tabBtn("tests", "Evaluator")}
+          {tabs.map((t) => (
+            <button key={t.id} className={t.id === shown.id ? s.tabOn : ""} aria-pressed={t.id === shown.id} onClick={() => onTab(t.id)}>
+              {t.id === shown.id && <motion.i layoutId="panel-tab" className={s.tabPill} />}
+              <span>{t.label}</span>
+            </button>
+          ))}
         </div>
         {trace && (
           <a className={s.lf} href={trace} target="_blank" rel="noreferrer">
@@ -105,61 +96,7 @@ export default function Panel({
           <Icon name="x" size={16} />
         </button>
       </div>
-      <div className={s.body}>
-        {tab === "task" ? (
-          <div className={s.task}>
-            <p className={s.instruction}>{task.query}</p>
-            <dl className={s.meta}>
-              <dt>idx</dt>
-              <dd>
-                <code>{task.idx}</code> ({SPLIT_LABEL[task.split]})
-              </dd>
-              <dt>task</dt>
-              <dd>
-                <code>{task.task}</code>
-              </dd>
-              <dt>skill</dt>
-              <dd>{SKILL_LABEL[task.skill]}</dd>
-              <dt>agent_type</dt>
-              <dd>
-                <code>{task.agent_type}</code>
-              </dd>
-              <dt>reward_metric</dt>
-              <dd>
-                <code>{METRIC_LABEL[task.reward_metric]}</code>
-              </dd>
-              <dt>answer (GT)</dt>
-              <dd>
-                <code>{JSON.stringify(task.answer)}</code>
-              </dd>
-              {task.persona && (
-                <>
-                  <dt>persona</dt>
-                  <dd>{task.persona}</dd>
-                </>
-              )}
-              {task.metadata.required && (
-                <>
-                  <dt>metadata.required</dt>
-                  <dd style={{ whiteSpace: "pre-wrap" }}>{task.metadata.required.trim()}</dd>
-                </>
-              )}
-              {task.metadata.optional && (
-                <>
-                  <dt>metadata.optional</dt>
-                  <dd style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>{task.metadata.optional.trim()}</dd>
-                </>
-              )}
-            </dl>
-          </div>
-        ) : tab === "data" ? (
-          <Db orgType={orgType} />
-        ) : record && !record.free ? (
-          <Verify record={record} expected={task.answer} />
-        ) : (
-          <p className={s.quiet}>Run this task to view official Evaluator output.</p>
-        )}
-      </div>
+      <div className={s.body} key={shown.id}>{shown.body}</div>
     </aside>
   );
 }

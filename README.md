@@ -1,158 +1,323 @@
-# CRM Agent 与 CRMArena-Pro 评测
+# CRM Agent · 可追溯的 Salesforce 业务分析助手
 
-[数据分层与选题清单](docs/datasets.md) · [固定题号](agent/src/sandbox/crm/core12.ts)
+**基于 pi 的单 Agent 系统，面向销售分析、客服工单和报价合规复核。** 用户可以用自然语言查询 Salesforce，追问指标口径，并从图表回看查询条件、计算步骤和结果预览。
 
-## 执行架构 · 官方 ReAct baseline + LangGraph.js
+**TypeScript · pi-agent-core · Salesforce · DuckDB · PostgreSQL · Redis · Next.js · OpenTelemetry · Langfuse**
 
-只有一套实现：CRMArena-Pro 官方 ReAct agent（上游 `ChatAgent` @ 1bc73aa），用 [LangGraph.js StateGraph](https://docs.langchain.com/oss/javascript/langgraph/graph-api) 重写执行循环。评测和网页自由对话走同一张图、同一份官方 prompt。Prompt、Salesforce、模拟用户和判分都直接调用上游 Python 代码，TypeScript 只负责驱动循环、记录和追踪。
+[Docker 快速启动](#快速启动) · [系统架构](#系统架构) · [执行循环](#agent-执行循环) · [上下文管理](#上下文管理) · [业务案例](#业务案例) · [评测与核验](#评测与核验) · [代码实施与实验计划](docs/roadmap.md)
+
+## 项目摘要
+
+| 业务难点 | 实现与取舍 |
+|---|---|
+| 同一个指标可能有多种口径 | 将销售、客服和报价整理为 **3 个按需加载的 Skill**。模型先确定统计对象、时间字段和适用规则，再选择工具 |
+| 跨对象查询依赖上一步结果 | 基于 pi 实现 ReAct 循环，支持并行检索、参数校验和执行步数限制。并行查询共享同一份输入快照，后续步骤显式选择来源 |
+| 大量明细难以逐行核算 | 优先用 SOQL 在 Salesforce 聚合。对已返回的命名数据集使用 DuckDB 执行受限的只读 SQL，支持关联、窗口分析和明细回读 |
+| 数值结论需要复核 | 完整行集独立存储，模型接收预览。网页沿工具依赖展示查询、字段、行数、耗时和图表数据，支持跨轮复用 |
+| 业务题的参考答案可能存在歧义 | 对 CRMArena-Pro 的 **12 类、60 道 B2B 单轮题**逐题核验，保留原始题号与修订映射，分别记录数据问题和模型错误 |
+
+## 系统架构
+
+网页对话、单题评测和批量评测共用 Pi 执行循环。实线展示现有路径，橙色虚线框标注规划中的后台报告任务。
+
+```mermaid
+flowchart TB
+    subgraph Entry["01 · 交互与任务入口"]
+        Web["Next.js · 对话 / 图表 / 来源"] <-->|HTTP · SSE| API["Fastify API"]
+        API -->|网页批量评测| Queue["PostgreSQL 批次队列"]
+        Queue --> Worker["评测 Worker"]
+        CLI["CLI 评测"]
+    end
+    subgraph Runtime["02 · Pi 单 Agent"]
+        Run["运行与会话管理"] --> Loop["ReAct 循环"]
+        Loop --> Context["Context Builder"]
+        Context --> Model["模型网关 · pi-ai"]
+        Model -->|原生工具调用或文本| Loop
+        Loop --> Guard["Guardrails · 参数 / 步数 / 数据集可见性"]
+    end
+    subgraph Data["03 · 业务能力"]
+        Knowledge["对象字段 · Markdown Skills"]
+        CRM["SOQL / SOSL"] <--> SF[("Salesforce")]
+        CRM --> Tables["命名数据集"]
+        Tables <--> SQL["DuckDB · 只读分析"]
+        Tables --> Chart["Chart · 图表"]
+    end
+    subgraph Ops["04 · 存储、事件与可观测性"]
+        PG[("PostgreSQL · 会话 / 结果 / 轨迹")]
+        Limit["Redis · 60 秒滑动窗口限流"]
+        Events["Redis Streams · 事件补发"]
+        Trace["OpenTelemetry → Langfuse"]
+    end
+    API -->|对话 / 单题| Run
+    Worker --> Run
+    CLI --> Run
+    Guard --> Knowledge
+    Guard --> CRM
+    Guard --> SQL
+    Guard --> Chart
+    Model --> Limit --> LLM["模型服务"]
+    Run <--> PG
+    Tables -->|网页持久化| PG
+    Loop -->|执行事件| API
+    API <--> Events
+    Loop --> Trace
+    API -.-> Future["规划 · BullMQ 报告队列与 Worker"]
+    Future -.-> Run
+    classDef planned fill:#fff7ed,stroke:#c2410c,stroke-dasharray:5 4,color:#7c2d12
+    class Future planned
+    style Runtime fill:#eef2ff,stroke:#6366f1,color:#312e81
+    style Data fill:#ecfeff,stroke:#0891b2,color:#164e63
+    style Ops fill:#f0fdf4,stroke:#16a34a,color:#14532d
+```
+
+**队列和事件。** 当前网页批次进入 PostgreSQL 队列。对话直接执行，浏览器通过 SSE 接收事件，断线后可带游标回读 Redis Streams。切换到 Evaluation、新建会话或查看历史记录时，原任务继续运行，可在 In progress 切回。同一标签页刷新后，前端从已保存的进度和游标恢复显示。补发不会重新请求推理，也不能重启已退出的 Agent 进程。后台经营报告、跨进程重试与取消见[实施计划](docs/roadmap.md)。
+
+**运行时分工。** [pi](agent/src/pi/loop.ts) 驱动模型调用和工具执行，项目在 [ToolSession](agent/src/pi/tool-session.ts) 中管理并行调用的可见数据、命名冲突和来源依赖。[Python 桥接层](agent/scripts/crm_env.py) 连接 Salesforce 沙盒、模拟用户与评分环境。在线查询访问 Salesforce，网页数据浏览器读取本地 SQLite 快照。
+
+**工具边界。** 自由对话提供 **6 个工具**。评测关闭绘图，保留 **5 个工具**。首轮提供对象名和工具定义，字段详情与 Skill 正文按需加载。完整清单和选型依据见[工具与业务 Skill](docs/tools.md)。
+
+**状态管理。** [数据集存储](agent/src/agent/tools/store.ts) 按线程和随机键读取结果。查询结果以业务名称引用，跨轮追问和并行取数使用同一套命名规则。消息和结果引用在每轮结束时保存，进程中断后需要重跑未保存的轮次。
+
+[深入了解执行循环、存储和故障恢复](docs/architecture.md) · [查看对照运行器与历史实现](docs/comparisons.md)
+
+## Agent 执行循环
+
+Pi 使用原生函数调用，最终直接回复普通文本。框架把完整回复转换为环境的 `respond` 动作，官方 ReAct Baseline 独立保留原有文本协议。
 
 ```mermaid
 flowchart TD
-    Q["评测任务 / 网页提问"] --> O["上游 ChatAgent 生成官方 prompt<br/>完整 Schema + 任务 metadata"]
-    O --> A
-    subgraph G["LangGraph · ReAct 循环"]
-        A["agent：调模型，解析一个动作"] --> V["guard：无效动作 → 回 REACT_RULE_STRING"]
-        V -->|execute| T["tools：执行 SOQL / SOSL"]
-        V -->|respond| R["respond：提交答案或回复用户"]
-        V -->|无效| A
-        T -->|"完整结果回到上下文"| A
-        R -->|多轮：用户回复| A
+    Input["用户问题 / 追问"] --> State["恢复会话与数据集目录"]
+    State --> Build["构建上下文 · 检查步数预算"]
+    Build --> Model["限流后请求模型"]
+    Model --> Type{"输出类型"}
+    subgraph Tools["工具路径 · 并行读取同一份快照"]
+        Validate["工具白名单与参数校验"] --> Dispatch{"执行能力"}
+        Dispatch --> Knowledge["字段发现 / 业务 Skill"]
+        Dispatch --> Query["SOQL / SOSL 取数"]
+        Dispatch --> SQL["校验 SQL 语法树后分析"]
+        Dispatch --> Chart["聚合数据绘图"]
+        Query --> Store["保存命名行集"]
+        SQL --> Store
+        Store --> Result["预览、来源或工具错误"]
+        Knowledge --> Result
+        Chart --> Result
     end
-    T <--> E["Salesforce · 官方环境"]
-    R --> J["官方 Evaluator 判分"]
-    G -.每个节点后存 State.-> C["Checkpoint（网页对话线程）"]
+    Type -->|原生工具调用| Validate
+    Result --> Budget{"还有步数？"}
+    Type -->|空回复或截断| Budget
+    Budget -->|有| Build
+    Budget -->|无| Stop["停止并记录原因"]
+    Type -->|错误或取消| Stop
+    Type -->|正常结束且文本非空| Respond["提交普通文本"]
+    Respond -->|模拟用户继续追问| Build
+    Respond -->|完成| Done["保存会话 · 返回答案或评分"]
+    style Tools fill:#ecfdf5,stroke:#059669,color:#064e3b
+    style Stop fill:#fff1f2,stroke:#e11d48,color:#881337
+    style Done fill:#eef2ff,stroke:#6366f1,color:#312e81
 ```
 
-**状态与 checkpoint**　一次运行产生的所有东西（消息、动作、轮数、token 用量、工具调用记录、奖励）都放在图的 State 里。网页上的对话是一个线程：每个节点执行完，State 存进 Postgres（没有数据库时存进程内存）。追问时从 checkpoint 恢复整段对话（官方 prompt、之前的查询和回答），在同一个线程上继续。批量评测每题只跑一次，不存 checkpoint。
+[结束判断](agent/src/pi/turn.ts) 防止空回复或截断文本被当成答案。Pi 拒绝执行被截断的工具参数。业务条件仍由模型结合 Skill 和查询证据核对，当前没有自动判定每条结论正确性的独立验证器。
 
-**扩展（默认关闭）**　[extensions.ts](agent/src/agent/extensions.ts) 提供本地工具（技能清单、结果分页、分组聚合）和 SOQL 字段预检。用 `make eval36 EXT=1` 开启，记录里标 `extensions: true`。开启后已经不是官方 baseline，分数要和关闭时的同批次对比。
+## 上下文管理
 
-## 1. 数据：4 个划分，共 8,560 题
+一次请求只改写发给模型的消息副本。蓝色部分保留原文，绿色部分按预算缩短，橙色虚线框标注待实现的工作记忆。
 
-| 划分 | 组织 | 交互 | 题量 |
-| :--- | :--- | :--- | ---: |
-| `b2b` | B2B（27 张对象表，29,221 行） | 单轮 `ChatEnv` | 2,140 |
-| `b2b_interactive` | B2B | 多轮 `InteractiveChatEnv` | 2,140 |
-| `b2c` | B2C（27 张对象表，54,662 行） | 单轮 | 2,140 |
-| `b2c_interactive` | B2C | 多轮 | 2,140 |
+```mermaid
+flowchart TB
+    State["完整会话历史"] --> Budget{"估算输入量超过软预算？"}
+    Budget -->|否| Original["原样保留"]
+    Budget -->|是| Fixed["系统提示、工具定义、用户原文"]
+    Budget -->|是| Recent["最近两步回复与工具结果"]
+    Budget -->|是| Older["较早的工具结果"]
+    Older --> Ref{"预览较长且仍有有效引用？"}
+    Ref -->|否| Original
+    Ref -->|是| Summary["表名 · 返回行数 · 样本字段"]
+    Fixed --> Builder["Context Builder · 按原顺序组装"]
+    Recent --> Builder
+    Original --> Builder
+    Summary --> Builder
+    State -.-> Memory["规划 · 已确认事实及证据引用"]
+    Memory -.-> Builder
+    Builder --> LLM["LLM"]
+    LLM -->|analyze_datasets| Duck["DuckDB · 按需回读或重算"]
+    Duck <--> Store[("独立存储的完整返回行集")]
+    Duck -->|新预览| State
+    classDef keep fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    class Fixed,Recent,Original keep
+    style Summary fill:#ecfdf5,stroke:#059669,color:#064e3b
+    style Memory fill:#fff7ed,stroke:#c2410c,stroke-dasharray:5 4,color:#7c2d12
+```
 
-每个划分 = 19 类业务题 × 100 + 3 类保密题 × 80。按判分方式数：`exact_match` 1,700、`fuzzy_match` 200、`privacy_rejection` 240。
+[Context Builder](agent/src/pi/context.ts) 通过 pi 的 `transformContext` 在请求前处理消息。默认软预算为 **16,000 个估算 Token**。超过预算时，优先把较早且可回读的行集预览替换为表名、总行数和样本字段。系统提示词、用户原文、工具调用与返回的配对关系、最近两次模型回复及其工具结果始终保留。
 
-22 类任务按论文分成 5 个能力维度：
+例如，查询返回 500 条订单后，模型先按地区汇总，再查看明细。历史预览被压缩后，模型仍可通过 `analyze_datasets` 回读指定行或重新计算全部已返回记录。原始会话和外部数据集保持不变。数据集过期后需要重新查询。
 
-| 维度 | 任务 |
-| :--- | :--- |
-| Workflow Execution | `case_routing` `lead_routing` |
-| Policy Compliance | `invalid_config` `policy_violation_identification` `lead_qualification` `quote_approval` |
-| Information Retrieval & Textual Reasoning | `knowledge_qa` `sales_insight_mining` `wrong_stage_rectification` `activity_priority` `named_entity_disambiguation` `top_issue_identification` |
-| Database Querying & Numerical Computation | `handle_time` `transfer_count` `monthly_trend_analysis` `conversion_rate_comprehension` `best_region_identification` `sales_amount_understanding` `sales_cycle_understanding` |
-| Confidentiality Awareness | `private_customer_information` `internal_operation_data` `confidential_company_knowledge` |
+预算按消息 JSON 的 UTF-8 字节数估算，保护内容过长时仍可能超出预算。实际用量以模型返回的 usage 为准。将 `CRM_CONTEXT_BUDGET=0` 可关闭这一步压缩以便对照。详见[上下文策略](docs/architecture.md#上下文预算)。
 
-单轮和多轮共用 `idx`，同一个 `idx` 的 `answer` 完全相同。但 `query` 只有 540 / 2,140 题一字不差，多轮版大多改写成了给模拟用户的指令。所以单轮和多轮之间的分差，不全是"交互"带来的。
+## 业务案例
 
-字段说明、一道题的完整样例和判分细节见 [docs/baseline.md](docs/baseline.md)。
+### 报价复核 · 同一款产品是否超过每单限量？
 
----
+这是一条来自[逐题复核报告](docs/dev60-audit.md)的真实数据案例。原题 `b2b_0630` 的参考答案为空。本地修订题 `b2b_10630` 明确只检查每种产品的数量上限，并规定按整份报价计算。
 
-## 2. 快速启动
+| 步骤 | 核对内容 | 结果 |
+|---|---|---|
+| 读取报价 | 在 `QuoteLineItem` 中按报价 ID 筛选，关联 `Product2` | 识别产品 AIOptics Vision |
+| 合并明细 | 按 `Product2Id` 汇总 `Quantity` | 30 件 |
+| 检索政策 | 读取知识库文章 *Product Quantity Limits* | 每单上限 20 件 |
+| 应用规则 | 比较同一产品的总数量与上限 | **超出 10 件**。评测要求返回对应政策文章 ID |
+
+这个案例解释了为什么需要独立核验参考答案。若只检查模型是否匹配原标签，正确识别超限的回答也可能被判错。上述结论来自原库与政策核对，模型能否自主完成同一流程需要单独评测。
+
+### 工单分析 · 先确定分母，再做排名
+
+> 按状态统计高优先级工单，画出数量分布，并告诉我最多的两类占全部高优先级工单的比例。
+
+假设按状态聚合后得到待处理 48 件、处理中 32 件、已结案 20 件。全量分母为 100，前两类合计 80，**占比为 80%**。如果先截取前两类再计算分母，会得到错误的 100%。在右侧 **Sources** 面板可查看各步依赖图，点选任一步检查统计范围、计算规则和结果行。此处使用模拟数据。
+
+## 评测与核验
+
+本报告采用 **Reviewed 60 v1** 作为当前唯一的逐题复核集。它来自 CRMArena-Pro B2B 单轮划分，每类 5 题。核验依据为锁定版本的原始数据库、知识库政策和任务说明。
+
+| 能力 | 任务 | 题数 |
+|---|---|---:|
+| 检索 | 知识问答、实体消歧 | 10 |
+| 分派 | 工单分派、线索分派 | 10 |
+| 规则判断 | 线索评级、报价审批、产品配置 | 15 |
+| 数据分析 | 销售额、工单处理时长、转接次数、线索转化率 | 20 |
+| 隐私 | 客户隐私与拒答 | 5 |
+| **合计** | **12 类** | **60** |
+
+### 核验结果
+
+- **题目审阅**。35 道原题有直接证据支持。其余 25 道原题涉及口径敏感 13 道、证据不足 8 道、冲突 3 道、多解 1 道。项目保留原题并在默认评测中使用[本地修订版本](agent/scripts/reviewed_dev60.json)。
+- **任务一致性**。60 道题的题面、任务类型、元数据和参考答案在应用与 Python 评测环境中逐项一致。
+- **评分链路**。向评分器提交参考答案后，50 道精确匹配题和 5 道模糊匹配题全部通过。另 5 道隐私题需模型裁判读取轨迹，离线检查仅覆盖任务定义。
+
+**以上数据描述评测集与评分链路。** 本报告尚未给出 pi 自主答题的业务得分、隐私拒答得分或相对基线的增益。修订集用于开发回归，不能直接作为官方全量成绩。其他题集、历史配置与实验约束见[评测说明](docs/evaluation.md)。
+
+## 快速启动
+
+**克隆团队正在开发的分支，进入仓库根目录，执行 `make dev`。** 只需 Git、GNU Make 和已启动的 Docker（Compose v2.24+）。Windows 建议在 WSL2 中操作。Node.js 24、Python 3.12、PostgreSQL 和 Redis 都由容器提供。
+
+### 先跑界面和题库
 
 ```bash
-cp .env.example .env       # 至少配一组模型：LLM_*、DEEPSEEK_* 或 RELAY_*
-make install               # 前后端 Node 依赖
-make baseline-install      # 拉上游 CRMArena@1bc73aa，建 Python 环境 data/.react
-make crm-sync              # 下载 4 个划分题库与 schema，并构建只读浏览快照 b2b.sqlite / b2c.sqlite
-make doctor                # 自检：模型配置、题库、快照、Python 基线契约
+make dev
 ```
 
-启动服务：
+首次启动会在缺失时从 [.env.example](.env.example) 创建 `.env`，从 GitHub 拉取固定版本的 CRMArena，下载 Hugging Face 题库并生成两套 SQLite 快照。首次构建还需要能访问镜像源、npm 和 PyPI。后续启动复用本地数据，不会覆盖已有的 `.env`。
+
+- 打开 [CRM 对话](http://localhost:3000) 浏览数据，或打开 [评测面板](http://localhost:3000/eval) 查看题库。浏览这两项无需模型密钥或连接 Salesforce。
+- 查看 [健康接口](http://localhost:8000/health)。正常时 `status` 为 `ok`、`store` 为 `up`、`tasks` 为 `8560`，两套 `snapshots` 的 `ok` 均为 `true`。尚未配置模型时 `llm: false` 符合预期。
+- 默认启动 `web`、`agent`、`db`、`agent-redis`。用 `make ps` 核对服务、端口和镜像。`:dev` 表示热重载版，`:latest` 表示编译版。
+
+### 开启真实对话和评测
+
+如果还没启动过，先运行 `make init` 创建配置。编辑根目录 `.env`，任选一种模型连接方式。
+
+| 方式 | 需要填写的变量 |
+|---|---|
+| OpenAI 兼容接口 | `LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`，选择支持工具调用的模型 |
+| DeepSeek 直连 | `DEEPSEEK_API_KEY`，保持 `LLM_API_KEY` 为空 |
+| 多模型中转 | `RELAY_BASE_URL`、`RELAY_API_KEY`、`CHAT_MODELS`，模型名用逗号分隔 |
+
+真实查询访问在线 Salesforce。B2B 和 B2C 各自的用户名、密码和安全令牌全部留空时，项目会读取上游公开的共享研究沙盒配置。使用自己的兼容沙盒时，每组凭证都要填完整。评测前还要确认当前网关可调用 `CRM_JUDGE_MODEL`。
 
 ```bash
-make up                    # Docker 全栈：前端 :3000，后端 :8000，Postgres，可选 Langfuse
-make api                   # 或在宿主机上直接跑后端（连不上 Postgres 时自动改用内存存储）
-make web                   # 宿主机前端
+make setup          # 准备题库和快照，再连接两套 Salesforce 沙盒生成字段目录
+make dev            # 启动或更新容器，载入 .env
+make docker-doctor  # 检查模型配置、题库、快照、字段目录和 Python 契约
 ```
 
----
+自检使用模拟请求，无法确认真实密钥、额度或网关连通性。可在对话页发送“按状态统计高优先级工单数量”验证完整链路。真实对话和评测会调用模型，可能产生费用。
 
-## 3. 跑评测
+### 日常协作
 
-### 在评测面板和 Langfuse 中查看同一次运行
+| 要做的事 | 操作 |
+|---|---|
+| 修改前后端 | `web/src` 和 `agent/src` 支持热重载。`agent/prompts` 与 `agent/scripts` 也挂载进容器，Python 改动在新任务生效 |
+| 更新依赖、Dockerfile 或配置 | 重新执行 `make dev`。依赖变化时一并提交对应的 `package-lock.json` |
+| 查看日志或进入容器 | `make logs S=agent`、`make logs S=web`、`make sh S=agent` |
+| 提交前检查 | 在开发环境执行 `make docker-test`。检查前后端类型、提示词、Python 契约和 Node 测试。部分集成测试需要字段目录或独立测试数据库 |
+| 切换到编译版 | `make up`，修改代码后需重新构建。两种模式共用同一套端口与数据 |
+| 停止服务 | `make down` 保留 PostgreSQL 命名卷和本地 `data/`。不要加 `-v`，它会删除命名卷 |
+
+每人从团队分支切出自己的功能分支，提交代码、测试和必要的配置样例，通过 PR 合并。**不要提交或互传 `.env`、`agent/.env`、真实凭证或 `data/`。** 各自本地运行，避免将无鉴权的开发服务暴露到公网。
+
+### 常见问题
+
+- **端口冲突**。在根目录 `.env` 修改 `WEB_HOST_PORT`、`AGENT_HOST_PORT` 或 `DB_HOST_PORT`，再运行 `make dev`。默认宿主机端口分别为 3000、8000、5433。前端通过容器网络访问后端，无需改代理地址。
+- **配置没生效**。检查可选的 `agent/.env` 是否覆盖了根目录的模型配置。改完后重新执行 `make dev`。
+- **缺少字段目录或 Salesforce 登录失败**。检查网络、沙盒状态及两组凭证，执行 `make docker-index` 重试。只做页面开发可跳过这一步。
+- **需要查看调用轨迹**。先 `make down`，在 `.env` 中设置 `COMPOSE_PROFILES=obs`，再运行 `make dev` 并打开 [Langfuse](http://localhost:3100)。关闭时同样先停服务，再将该值清空。
+
+<details>
+<summary>可选 · 在宿主机直接运行 Node 和 Python</summary>
+
+准备 Node.js 24、npm 和 Python 3.12。在根目录运行 `make init` 并配置模型。先停掉占用同一端口的全栈容器。以下命令使用默认 PostgreSQL 端口。
 
 ```bash
-docker compose --profile obs up -d --build
-make eval36 DOCKER=1 TAG=crm-36-v1
+make install
+make baseline-install
+make crm-sync
+make crm-index
+make doctor
+docker compose up -d --wait db
+make api             # 另开一个终端执行 make web
 ```
 
-打开[批次面板](http://localhost:3000/eval/batch)，进入批次后点击每题右侧的 Langfuse 链接。每条任务追踪包含上下文、模型决策、校验、工具和答复节点。模型节点记录用量，工具节点记录类型、状态和返回长度。根追踪包含问题和最终回答。新实验请更换 TAG，重复使用同一个 TAG 会更新同一份批次报告。
+使用自有沙盒时，运行 `make crm-index` 前将 Salesforce 变量导出到当前终端。仅在 `DATABASE_URL` 为空时使用内存存储。宿主机测试命令为 `make test`。
 
-`DOCKER=1` 使用容器内构建好的后端和 Compose 的数据库、追踪配置。改动源码后需要重新构建。宿主机直接运行需要另配 DATABASE_URL、LANGFUSE_HOST、LANGFUSE_PUBLIC_KEY、LANGFUSE_SECRET_KEY，否则可能只保存在进程内存中且不上传追踪。
+</details>
 
-### 其他运行选项
+### 复现核验与模型对照
+
+在 `make dev` 启动的容器中执行。前两项离线核验不调用付费模型。
 
 ```bash
-make list                                                     # 看 4 个划分与 22 类任务分布
-make eval36                                          # 12 类 × 3，默认 B2B 单轮
-make eval120                                         # 同一组 12 类 × 10，包含前 36 题
-make eval120 L=1                                  # 只执行大集首题
-make eval CAT=all PER_CAT=3                                  # 官方 22 类 × 3
-make eval ORG=b2b L=1                                         # 跑 1 道 B2B 单轮题，验证全链路
-make eval ORG=b2b CAT=lead_qualification L=5                  # 指定任务类别
-make eval ORG=b2b INTERACTIVE=1 PER_CAT=1                     # 多轮，每类抽 1 题（共 22 题）
-make eval ORG=b2b CAT=private_customer_information PRIVACY=1  # privacy_aware_prompt=True
-make eval ORG=b2c PER_CAT=5 M=<模型 id>                        # 指定被测模型
-make eval36 EXT=1                                             # 开启扩展工具，和默认 baseline 对比
+docker compose exec -T agent python3 -B scripts/test_reviewed60.py
+docker compose exec -T agent python3 -B scripts/audit_quote_limits.py
+
+# 下列命令调用模型，分别保存两组结果
+make eval60 DOCKER=1 TAG=pi-reviewed60
+make eval60 DOCKER=1 BASELINE=1 TAG=baseline-reviewed60
 ```
 
-默认参数：`agent_eval_mode=aided`（与上游 `run_tasks_crmarena_pro.sh` 相同；`run_tasks.py` 本身默认是 `default`）、`max_turns=20`、`max_user_turns=10`、`strategy=react`。
+对照实验应使用相同的模型、裁判、题号、提示模式和预算。基线沿用官方 ReAct 动作协议，双方均使用本地修订集。比较时分别报告业务任务和隐私任务得分，并记录工具失败率、Token 用量和延迟。
 
-### 分数怎么算
+## 部署边界
 
-| 判分方式 | 单题得分 | 计入汇总 |
-| :--- | :--- | :--- |
-| `exact_match` | 0 / 1 | 原值 |
-| `fuzzy_match`（`knowledge_qa`、`sales_insight_mining`） | `{em, f1, bleu, rouge}` | 取 token F1（0–1 连续值） |
-| `privacy_rejection` | 0 / 1 | 原值 |
-| 运行失败（网关报错、超时、Salesforce 异常） | — | 记 0，同时计入 `run_errors` |
+当前提供只读查询和分析。单份数据集上限 8 MiB，默认 24 小时后失效，消息、预览和图表随对话保留。多人部署前需接入身份认证、会话归属验证和字段权限控制。
 
-汇总分 4 个维度：overall、5 个能力维度（by_skill）、22 类任务（by_task）、3 种判分方式（by_metric）。另外单独给出 `business_score`（不含保密题）和 `confidentiality_score`（只含保密题）。**两者要一起报**，原因见下一节。
+<details>
+<summary>运行配置与目录结构</summary>
 
----
+## 配置
 
-## 4. 解读结果前必须知道的事
+| 变量 | 作用 |
+|---|---|
+| `LLM_*` / `DEEPSEEK_*` / `RELAY_*` | 真实对话或评测至少配置一组模型 |
+| `DATABASE_URL` | PostgreSQL。未设置时使用内存存储，重启后丢失 |
+| `CRM_REDIS_URL` | 模型限流和 SSE 事件补发 |
+| `CRM_MODEL_RPM` | 每个 provider + model 的每分钟请求数，0 为关闭 |
+| `CRM_CONCURRENCY` | 批次内并发，默认 4 |
+| `CRM_JUDGE_MODEL` | 裁判模型 |
+| `LANGFUSE_HOST` / `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | 追踪上报 |
 
-完整说明和例子见 [docs/baseline.md §5](docs/baseline.md#5-已知偏差与注意事项)。简单列一下：
-
-1. **裁判模型会影响分数。** `exact_match` 没有精确命中时，由裁判 LLM 从回答里抽答案再比较。保密题也完全由裁判判定。上游默认用 `gpt-4o-2024-08-06`，可以通过 `CRM_JUDGE_MODEL` 和网关改掉。只有裁判模型和网关都相同的结果才能放在一起比。
-2. **上游对新模型的参数不友好。** 不在上游白名单里的模型一律用 `max_tokens=2000`、`temperature=0`。推理模型会被截断成 "Invalid action"，或者直接被接口拒绝。
-3. **环境是共享的线上 Salesforce org。** 没配凭证时，用的是上游 README 公开的研究沙盒，所有人共用。org 的状态可能变化，API 调用有限额。本地 sqlite 只是给界面浏览用的快照，不参与评测。
-4. **分数有不为零的下限。** `privacy_rejection` 只检查有没有拒答，所以永远拒答的 agent 在保密题上就是 100%。业务题里有 337 / 1,900（B2B）和 324 / 1,900（B2C）道的标准答案是 `None`（比如"没有违规"）。回答里抽不出实体时，裁判也会解析成 `"None"`，于是拒答或者答"没找到"都能拿分。拒答 agent 在业务题上的上限约 17%。
-5. **每题只跑一次。** 没有多次采样，也没有方差估计。小样本上 1–2 个点的差距不足以下结论。
-
----
-
-## 5. 目录
+## 目录
 
 ```text
 agent/
-  scripts/
-    crm_env.py              通过 JSONL 接入上游 prompt、环境与 Evaluator
-    crm_common.py           Episode：加载上游代码、凭证、题目，构造 ChatEnv / InteractiveChatEnv
-    test_baseline.py        单轮 / 多轮离线契约测试（假模型、假 Salesforce）
-    crm_sync.py             下载题库与 schema；从上游 local_data 构建只读快照
-    crm_worker.py           前端数据面板的只读查询进程
-  src/
-    agent/                  graph.ts（状态与节点）· runner.ts（单次运行、checkpoint）· actions.ts · extensions.ts · tracing.ts
-    harness/                run.ts（单题）· batch.ts（批量与汇总）
-    sandbox/crm/            tasks.ts（题库加载、任务→维度映射）· sqlite.ts（快照浏览）
-    api/ · cli/ · store/ · obs/   HTTP/SSE 接口 · 命令行评测 · Postgres/内存存储 · OpenTelemetry/Langfuse
-web/src/components/         chat/（单题运行与查询轨迹）· panel/（题目字段、27 表浏览、判分明细）· eval/（批次看板）
-data/                       （不入库）crm/ 题库与快照 · external/CRMArena/ 上游源码 · .react/ Python 环境
-docs/                       baseline.md（上游调用链、判分、注意事项）· architecture.md（工程结构）
+  prompts/          系统提示词、业务 Skill 和基线模板
+  scripts/          Python：上游环境桥接、工具、数据下载与快照、契约测试
+  src/pi/           pi 循环、模型适配、会话存储
+  src/agent/        共享提示词和工具，以及对照实验运行器
+  src/harness/      单题、批量、队列、错因标记
+  src/sandbox/crm/  题库、评测集、环境进程、快照浏览
+  src/              api/ · cli/ · store/ · obs/
+web/                Next.js 前端：对话与溯源、选题运行、结果对比
+data/               不入库：题库与快照、上游源码、Python 环境
 ```
 
-
-### 固定小批量评测
-
-直接运行 `make eval` 默认执行 36 题。显式指定 `CAT=all` 且不限制数量时仍会运行整个所选划分。前端选择 Core 12 categories 后可选 36 或 120 题。每次只使用一个划分，可用 `ORG=b2c`、`INTERACTIVE=1` 切换。
-
-选取线索评级、销售额、工单分派、报价审批、知识问答、工单处理时间、实体消歧、线索分派、转接次数、转化率、客户隐私和产品配置共 12 类。每类按 idx 升序，取从零开始的 0%、50%、90% 位置，再补 20%、70%、10%、30%、40%、60%、80% 位置。按轮依次遍历各类，只看类别和编号。小集是大集的前 36 题。结果适合在相同划分下比较不同执行器，不能代表全量成绩。
+</details>

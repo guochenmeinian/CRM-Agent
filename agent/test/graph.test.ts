@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { AGENT_ROOT, REPO_ROOT } from "../src/config.js";
 import { MemorySaver } from "@langchain/langgraph";
-import { parseAction } from "../src/agent/actions.js";
-import { makeReactRunner } from "../src/agent/runner.js";
-import type { HarnessResult } from "../src/harness/types.js";
+import { parseAction, parseAnswer } from "../src/agent/actions.js";
+import { makeRunner } from "../src/agent/runner.js";
+import { CORE, BASELINE, type Harness, type HarnessResult } from "../src/harness/types.js";
 import type { ChatFn } from "../src/llm.js";
 import type { Message } from "../src/sandbox/crm/environment.js";
 import type { ModelOption } from "../src/models.js";
@@ -20,7 +20,7 @@ const ready =
   existsSync(join(REPO_ROOT, "data", "external", "CRMArena", "crm_sandbox", "env", "env.py")) &&
   existsSync(join(CRM_DIR, "tasks_b2b.json")) &&
   existsSync(join(CRM_DIR, "b2b_schema.json")) &&
-  existsSync(join(REPO_ROOT, "data", ".react", "bin", "python"));
+  existsSync(process.env.CRM_PYTHON || join(REPO_ROOT, "data", ".react", "bin", "python"));
 
 const MODEL: ModelOption = {
   id: "fake-agent-model",
@@ -30,10 +30,10 @@ const MODEL: ModelOption = {
   price: null,
 };
 
-type Reply = { content: string; prompt?: number; output?: number; cached?: number };
+type Reply = { content: string; tools?: Array<[name: string, args: unknown]>; prompt?: number; output?: number; cached?: number };
 interface Scenario {
   instruction?: string;
-  extensions?: boolean;
+  harness?: Harness;
   thread?: string;
   split: "b2b" | "b2b_interactive";
   idx: number;
@@ -66,19 +66,24 @@ function writeScenario(dir: string, sc: Scenario): string {
 interface Ctx {
   checkpointer?: MemorySaver;
   seen?: Message[][];
+  choices?: unknown[];
 }
 
 async function runOurs(sc: Scenario, scenarioFile: string, ctx: Ctx = {}): Promise<HarnessResult> {
   const replies = [...sc.agent];
-  const chat: ChatFn = async ({ messages }) => {
+  const chat: ChatFn = async ({ messages, tools, toolChoice }) => {
     ctx.seen?.push(messages);
+    ctx.choices?.push(tools && toolChoice);
     const r = replies.shift();
     if (!r) throw new Error("agent script exhausted");
     const prompt = r.prompt ?? 11;
     const output = r.output ?? 3;
-    return { content: r.content, usage: { prompt, output, cache_read: r.cached ?? 0, total: prompt + output } };
+    const toolCalls = r.tools?.map(([name, args], i) => ({
+      id: `call_${replies.length}_${i}`, type: "function" as const, function: { name, arguments: JSON.stringify(args) },
+    }));
+    return { content: r.content, ...(toolCalls && { toolCalls }), usage: { prompt, output, cache_read: r.cached ?? 0, total: prompt + output } };
   };
-  const runner = makeReactRunner({
+  const runner = makeRunner({
     chat,
     maxTurns: sc.maxTurns,
     checkpointer: ctx.checkpointer,
@@ -96,7 +101,7 @@ async function runOurs(sc: Scenario, scenarioFile: string, ctx: Ctx = {}): Promi
       evalMode: sc.evalMode ?? "aided",
       privacyAwarePrompt: sc.privacy,
       instruction: sc.instruction ?? "",
-      extensions: sc.extensions,
+      harness: sc.harness ?? BASELINE,
       thread: sc.thread,
     },
     () => undefined,
@@ -251,42 +256,13 @@ test("episode · fuzzy_match (knowledge_qa) and privacy_rejection rewards", { sk
   assert.equal(priv.reward, 1);
 });
 
-test("extensions (opt-in): skill, field pre-check, paged results, aggregation", { skip }, async (t) => {
-  const r = await episode(t, {
-    idx: 0,
-    split: "b2b",
-    extensions: true,
-    records: { "FROM Lead": Array.from({ length: 24 }, (_, i) => ({ Id: i, Amount: i + 1 })) },
-    agent: [
-      '<tool>{"tool":"load_skill","name":"metric-analysis"}</tool>',
-      "<execute>SELECT InvalidField FROM Lead</execute>",
-      "<execute>SELECT Id FROM Lead</execute>",
-      '<tool>{"tool":"compute","op":"sum","field":"Amount","id":"r1"}</tool>',
-      '<tool>{"tool":"read_result","id":"r1","offset":20}</tool>',
-      "<respond>Authority</respond>",
-    ].map((content) => ({ content })),
-    extract: ['{"extracted_answers": ["Authority"]}'],
-  });
-  assert.equal(r.reward, 1);
-  assert.deepEqual(
-    r.calls.map((c) => c.tool),
-    ["load_skill", "SOQL", "compute", "read_result"],
-  );
-  assert.ok(r.traj.some((m) => m.content.includes("Query rejected: Unknown field InvalidField")));
-  assert.equal(JSON.parse(r.calls[1].result).next, 20);
-  assert.equal(JSON.parse(r.calls[2].result).rows[0].value, 300);
-  assert.equal(JSON.parse(r.calls[3].result).rows.length, 4);
-  assert.match(r.prompt, /ConvertedContactId/);
-  assert.match(r.prompt, /# Local tools/);
-});
-
-test("baseline (default): full query output, no local tools", { skip }, async (t) => {
+test("baseline: full query output, no local tools", { skip }, async (t) => {
   const r = await episode(t, {
     idx: 0,
     split: "b2b",
     records: { "FROM Lead": Array.from({ length: 24 }, (_, i) => ({ Id: i, Amount: i + 1 })) },
     agent: [
-      '<tool>{"tool":"load_skill","name":"metric-analysis"}</tool>',
+      "no action",
       "<execute>SELECT Id, Amount FROM Lead</execute>",
       "<respond>Authority</respond>",
     ].map((content) => ({ content })),
@@ -296,7 +272,6 @@ test("baseline (default): full query output, no local tools", { skip }, async (t
   assert.ok(r.traj.some((m) => m.content.startsWith("Invalid output format!")));
   const output = r.traj.find((m) => m.content.startsWith("Salesforce instance output:"))!.content;
   assert.match(output, /'Amount': 24/); // all 24 rows, as upstream str(list)
-  assert.doesNotMatch(r.prompt, /Local tools/);
 });
 
 test("free chat uses the official prompt and a checkpoint continues the thread", { skip }, async (t) => {
@@ -339,23 +314,6 @@ test("free chat uses the official prompt and a checkpoint continues the thread",
   assert.equal(last.at(-1)!.content, "And its name?");
 });
 
-test("workspace isolates results and supports text continuation and filtered aggregates", async () => {
-  const { Workspace, localTool } = await import("../src/agent/extensions.js");
-  const w = new Workspace();
-  const run = (args: unknown) => JSON.parse(w.run(localTool.parse(args)));
-  w.save([
-    { Body: "x".repeat(4000) + "tail", owner: "A", amount: 5, won: true },
-    { owner: "A", amount: 20, won: false },
-  ]);
-  assert.equal(run({ tool: "read_result", id: "r1", offset: 0, column: "Body", charOffset: 4000 }).text, "tail");
-  assert.deepEqual(
-    run({ tool: "compute", id: "r1", group: "owner", where: { won: true }, op: "avg", field: "amount" }).rows,
-    [{ group: "A", value: 5 }],
-  );
-  assert.throws(() => new Workspace().run(localTool.parse({ tool: "read_result", id: "r1" })), /Unknown result/);
-  assert.throws(() => run({ tool: "read_result", id: "r1", offset: -1 }));
-});
-
 test("invalid action can recover; graph observations share a trace", { skip }, async (t) => {
   const { initTracing, shutdownTracing, inSpan } = await import("../src/obs/trace.js");
   const { InMemorySpanExporter, SimpleSpanProcessor } = await import("@opentelemetry/sdk-trace-base");
@@ -380,4 +338,79 @@ test("invalid action can recover; graph observations share a trace", { skip }, a
   assert.equal(spans.filter((s) => s.attributes["langfuse.observation.type"] === "generation").length, 3);
   assert.ok(spans.some((s) => s.name === "SOQL" && s.attributes["langfuse.observation.type"] === "tool"));
   assert.ok(spans.some((s) => s.name === "guard" && s.attributes["langfuse.observation.level"] === "WARNING"));
+});
+
+const agentSkip = skip || (existsSync(join(CRM_DIR, "b2b_catalog.json")) ? false : "needs make crm-index");
+
+test("parseAnswer drops the check and keeps the answer", () => {
+  assert.equal(parseAnswer("<check>a > b</check>\n<answer>None</answer>")?.content, "None");
+  assert.equal(parseAnswer("<check>x</check> plain")?.content, "plain");
+  assert.equal(parseAnswer("plain")?.content, "plain");
+  assert.equal(parseAnswer("<check>only a check</check>"), null);
+});
+
+test("LangGraph: custom tools in parallel, results by id, SOQL binding, recoverable errors, forced last answer", { skip: agentSkip }, async (t) => {
+  const seen: Message[][] = [];
+  const choices: unknown[] = [];
+  const r = await episode(t, {
+    idx: 0, split: "b2b", harness: CORE, maxTurns: 4,
+    records: { "FROM Case": [{ OwnerId: "A" }], "FROM OrderItem": [{ Total: 40 }] },
+    agent: [
+      { content: "", tools: [["issue_soql_query", { query: "SELECT OwnerId FROM Case" }], ["list_objects", {}]] },
+      { content: "", tools: [["inspect_result", { source: "r1" }]] },
+      { content: "", tools: [
+        ["issue_soql_query", { query: "SELECT SUM(TotalPrice) Total FROM OrderItem WHERE Order.OwnerId IN :r1.OwnerId" }],
+        ["issue_soql_query", { query: "SELECT Id FROM Lead WHERE BAD = 1" }],
+        ["issue_soql_query", { query: "SELECT Id FROM Order WHERE EffectiveDate = LAST_N_MONTHS:5" }],
+        ["inspect_result", { source: "r9" }],
+        ["get_cases", {}],
+      ] },
+      { content: "<check>ok</check><answer>Authority</answer>" },
+    ],
+    extract: ['{"extracted_answers": ["Authority"]}'],
+  }, { seen, choices });
+  assert.equal(r.error, "");
+  assert.equal(r.answer, "Authority");
+  assert.equal(r.reward, 1);
+  assert.deepEqual(r.calls.map((c) => c.ok), [true, true, true, true, false, false, false, false]);
+  assert.match(String(r.calls[3].args.query), /OwnerId IN \('A'\)$/);
+  assert.match(r.calls[4].result, /MALFORMED_QUERY/);
+  assert.match(r.calls[5].result, /explicit dates/);
+  assert.match(r.calls[6].result, /no result r9/);
+  assert.match(r.calls[7].result, /Tool unavailable/);
+  assert.deepEqual(choices, ["auto", "auto", "auto", "none"]);
+  // Every tool call is answered by a tool message with the same id.
+  const last = seen.at(-1)!;
+  assert.deepEqual(last.filter((m) => m.role === "tool").map((m) => m.tool_call_id), last.flatMap((m) => m.tool_calls?.map((c) => c.id) ?? []));
+});
+
+test("agent: a follow-up turn can use saved results", { skip: agentSkip }, async (t) => {
+  const checkpointer = new MemorySaver();
+  const base = { idx: 0, split: "b2b" as const, harness: CORE, thread: "agent-thread" };
+  await episode(t, { ...base, instruction: "Orders?", records: { "FROM Order": [{ Id: "801" }] }, agent: [
+    { content: "", tools: [["issue_soql_query", { query: "SELECT Id FROM Order" }]] }, { content: "<answer>1</answer>" },
+  ] }, { checkpointer });
+  const next = await episode(t, { ...base, instruction: "Its lines?", agent: [
+    { content: "", tools: [["issue_soql_query", { query: "SELECT Id FROM OrderItem WHERE OrderId IN :r1.Id" }]] }, { content: "<answer>1</answer>" },
+  ] }, { checkpointer });
+  assert.equal(next.calls[0].args.query, "SELECT Id FROM OrderItem WHERE OrderId IN ('801')");
+  assert.match(next.calls[0].result, /"result":"r2"/);
+});
+
+test("Core: Salesforce query → grouped revenue → chart with source", { skip: agentSkip }, async t => {
+  const r = await episode(t, {
+    idx:0, split:"b2b", harness:"crm-core", maxTurns:5, instruction:"Chart order totals by country.",
+    records:{"FROM Order":[{BillingCountry:"UK",TotalAmount:140},{BillingCountry:"UK",TotalAmount:80},{BillingCountry:"US",TotalAmount:300}]},
+    agent:[
+      {content:"",tools:[["issue_soql_query",{query:"SELECT BillingCountry, TotalAmount FROM Order"}]]},
+      {content:"",tools:[["compute",{group_by:["BillingCountry"],metrics:[{name:"revenue",op:"sum",field:"TotalAmount"}]}]]},
+      {content:"",tools:[["chart",{title:"Revenue",label:"BillingCountry",value:"revenue",kind:"bar",unit:"USD"}]]},
+      {content:"<answer>UK 220, US 300</answer>"},
+    ],
+  });
+  for (const call of r.calls) assert.ok(call.ok,call.result);
+  const chart = JSON.parse(r.calls[2].result).value;
+  assert.deepEqual(r.calls.map(c => c.lineage?.inputs), [[],["r1"],["r2"]]);
+  assert.equal(chart.source,"r2");
+  assert.deepEqual(chart.points,[{label:"UK",value:220},{label:"US",value:300}]);
 });

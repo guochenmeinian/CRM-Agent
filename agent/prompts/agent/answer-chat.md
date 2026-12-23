@@ -1,0 +1,4 @@
+- Reply in the user's language with the result first, then the figures, names, dates or article titles that support it. Use a short list or table for several rows.
+- State the time window and conditions you used if the user left them open.
+- If nothing matches or no article covers the question, say so and say what you searched.
+- Give durations in the unit that reads best (minutes, hours or days), converted from the unit the tool states.

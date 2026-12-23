@@ -64,4 +64,72 @@ test("HTTP API: health, official tasks schema, SSE stream, and B2B/B2C snapshot 
   }).data;
   assert.equal(rec.score, 0.75);
   assert.equal(rec.reward.f1, 0.75);
+  for (const url of ["/api/v1/runs/stream", "/api/v1/batches"]) {
+    for (const harness of ["unknown", "crm-agent"]) {
+      const bad = await app.inject({ method: "POST", url, payload: { harness } });
+      assert.equal(bad.statusCode, 400);
+    }
+  }
+  const post = async (payload: Record<string, unknown>) => {
+    const stream = await app.inject({ method: "POST", url: "/api/v1/runs/stream", payload });
+    const frame = stream.body.split("\n").find(line => line.includes('"type":"result"'));
+    assert.ok(frame);
+    return runs.get(JSON.parse(frame.slice(6)).record.run_id);
+  };
+  assert.equal((await post({ instruction: "Show orders" }))?.harness, "crm-pi");
+  const first = await post({ instruction: "Find my leads", harness: "crmarena-react" });
+  const next = await post({ instruction: "What are their names?", parent: first?.run_id, harness: "crm-core" });
+  assert.equal(next?.harness, "crmarena-react"); // a thread keeps its harness
+});
+
+test("a stopped run keeps its steps, has no score, and does not replace the latest result", async (t) => {
+  const dir = withTempCrmDir(t);
+  const db = new MemoryDb();
+  const runs = new RunStore(db);
+  let started!: (id: string) => void;
+  const running = new Promise<string>((r) => { started = r; });
+  const app = buildApp({
+    config: makeTestConfig(dir), bank: new CrmTasks(dir), sqlite: new CrmSqlite(dir), runs, db,
+    exec: async (_task, _model, _dir, _timeout, params, emit) => {
+      emit({ type: "step_start", step: 1 });
+      emit({ type: "tool_end", seq: 1, tool: "SOQL", args: { query: "SELECT Id FROM Lead" }, turn: 1, ms: 5, ok: true, preview: "[]" });
+      emit({ type: "step_start", step: 2 });
+      emit({ type: "text", step: 2, delta: "Two leads so" });
+      started("");
+      return new Promise((_, reject) => params.signal!.addEventListener("abort", () => reject(params.signal!.reason)));
+    },
+  });
+  t.after(() => app.close());
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}/api/v1`;
+  const post = (path: string, body: unknown) =>
+    fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+  const reader = (await post("/runs/stream", { task_id: "b2b_0001" })).body!.getReader();
+  const first = new TextDecoder().decode((await reader.read()).value);
+  const id = JSON.parse(first.split("\n")[0].slice(6)).run_id;
+  await running;
+  assert.deepEqual((await (await post(`/runs/${id}/cancel`, {})).json() as any).data, { cancelled: true });
+  while (!(await reader.read()).done) { /* the stream still ends with the saved record */ }
+
+  const rec = (await runs.get(id))!;
+  assert.equal(rec.error, "Stopped");
+  assert.equal(rec.score, null);
+  assert.equal(rec.calls.length, 1);
+  assert.equal(rec.traj.at(-1).text, "Two leads so");
+  assert.equal((await runs.latestByTask()).size, 0);
+  assert.deepEqual((await (await post(`/runs/${id}/cancel`, {})).json() as any).data, { cancelled: false });
+});
+
+test("a batch can run an explicit list of tasks of one split", async (t) => {
+  const dir = withTempCrmDir(t);
+  const db = new MemoryDb();
+  const app = buildApp({ config: makeTestConfig(dir), bank: new CrmTasks(dir), sqlite: new CrmSqlite(dir), runs: new RunStore(db), db, exec: fakeBaselineRunner });
+  t.after(() => app.close());
+  const post = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/api/v1/batches", payload });
+  assert.equal((await post({ split: "b2b", task_ids: ["b2b_interactive_0000"] })).statusCode, 400);
+  assert.equal((await post({ split: "b2b", task_ids: "b2b_0001" })).statusCode, 400);
+  const { tag } = (await post({ split: "b2b", task_category: "custom", task_ids: ["b2b_0002", "b2b_0001", "b2b_0002"] })).json().data;
+  const saved = (await db.listBatches()).find((b) => b.tag === tag)!;
+  assert.equal(saved.total, 2);
 });

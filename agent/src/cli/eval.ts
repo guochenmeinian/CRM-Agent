@@ -7,12 +7,13 @@
  *     npm run eval -- --org_type b2b --task_category lead_qualification --limit 5
  *     npm run eval -- --org_type b2b --interactive --per_category 1
  *     npm run eval -- --org_type b2b --task_category private_customer_information --privacy_aware_prompt
- *     npm run eval -- --org_type b2b --task_category core12 --per_category 3 --extensions   # opt-in local tools
+ *     npm run eval -- --org_type b2b --task_category core12 --per_category 5 --harness crmarena-react   # official baseline
  */
+import { closeRedis } from "../redis.js";
 import { parseArgs } from "node:util";
 import { loadConfig, loadDotenv } from "../config.js";
 import { batchTag, batchTasks, runBatch, type summarize } from "../harness/batch.js";
-import { HARNESS } from "../harness/types.js";
+import { CORE, PI, BASELINE, isHarness } from "../harness/types.js";
 import { catalog, resolveModel } from "../models.js";
 import { initTracing, shutdownTracing } from "../obs/trace.js";
 import {
@@ -101,7 +102,7 @@ async function main(): Promise<void> {
       model: { type: "string", default: "" },
       tag: { type: "string", default: "" },
       resume: { type: "boolean", default: false },
-      extensions: { type: "boolean", default: false },
+      harness: { type: "string", default: PI },
       list: { type: "boolean", default: false },
     },
   });
@@ -121,6 +122,9 @@ async function main(): Promise<void> {
   }
 
   if (!isEvalMode(values.agent_eval_mode!)) throw new Error("--agent_eval_mode must be aided or default");
+
+  const { harness } = values;
+  if (!isHarness(harness)) throw new Error(`--harness must be ${PI} / ${CORE} or ${BASELINE}`);
 
   const model = resolveModel(config, values.model);
   if (!model) {
@@ -149,12 +153,12 @@ async function main(): Promise<void> {
     concurrency: Math.max(1, Number(values.concurrency) || config.evalConcurrency),
     tag: values.tag || undefined,
     resume: values.resume,
-    extensions: values.extensions,
+    harness,
   };
   const tasks = batchTasks(bank, opts);
   const tag = batchTag(opts);
   console.log(
-    `[eval] tag=${tag}  harness=${HARNESS}${opts.extensions ? "+extensions" : ""}  split=${split}  category=${opts.taskCategory}  eval_mode=${opts.evalMode}  privacy_aware=${opts.privacyAwarePrompt}  model=${model.id}  tasks=${tasks.length}`,
+    `[eval] tag=${tag}  harness=${harness}  split=${split}  category=${opts.taskCategory}  eval_mode=${opts.evalMode}  privacy_aware=${opts.privacyAwarePrompt}  model=${model.id}  tasks=${tasks.length}`,
   );
 
   const out = await runBatch({ config, bank, store, db }, opts, tasks, (done, total, r) => {
@@ -170,7 +174,7 @@ async function main(): Promise<void> {
   if (!out.rows.length || out.rows.some(row => row.error)) process.exitCode = 1;
 }
 
-void main().catch((e) => {
+void main().finally(closeRedis).catch((e) => {
   console.error("[eval] failed:", e instanceof Error ? e.message : e);
   process.exit(1);
 });

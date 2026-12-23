@@ -17,13 +17,7 @@
   --border: rgba(34, 35, 38, .08);
   --border-strong: rgba(34, 35, 38, .14);
   --primary: #20201e;
-  --primary-dark: #000000;
-  --primary-hover: #000000;
-  --primary-soft: #f1f1ef;
-  --accent: #20201e;
-  --accent-soft: #f1f1ef;
   --cite: #383834;
-  --cite-soft: #eeeee9;
   --success: #11823b;
   --success-soft: #e8f5ee;
   --warning: #9a5b00;
@@ -31,14 +25,14 @@
   --danger: #cf202f;
   --danger-soft: #fdecec;
   --info: #55565a;
-  --info-soft: #f1f1ef;
+  --accent: #0d9488;
+  --accent-soft: #e3f4f1;
+  --accent-ink: #0b6e66;
   --shadow-sm: 0 1px 2px rgba(34, 35, 38, .04);
   --shadow-md: 0 18px 40px -18px rgba(34, 35, 38, .2);
   --shadow-lg: 0 24px 60px -12px rgba(34, 35, 38, .22);
   --radius: 14px;
-  --radius-lg: 22px;
   --pill: 999px;
-  --assistant-bg: transparent;
   --user-bg: #f1f1ef;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -70,7 +64,6 @@ code { font-family: var(--mono); }
 ::-webkit-scrollbar-track { background: transparent; }
 
 @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes pulseSoft { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* 标题自下而上显出；内容块轻轻落定 */
@@ -79,3 +72,7 @@ code { font-family: var(--mono); }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
 }
+
+/* 顶栏和表单里的下拉框、勾选项 */
+.control { height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: #fff; font-size: 13px; color: var(--ink); white-space: nowrap; cursor: pointer; }
+.control:hover { border-color: var(--ink); }

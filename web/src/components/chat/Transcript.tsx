@@ -4,22 +4,29 @@ import type { RunRecord, TranscriptItem } from "@/lib/api";
 import { useEffect, useRef } from "react";
 import { num } from "@/lib/tools";
 import Drawer, { Fold, Pre } from "../ui/Drawer";
+import { harnessLabel } from "../ui/HarnessPicker";
 import Icon from "../ui/Icon";
 import s from "./Transcript.module.css";
 
+const isReminder = (text: string) => [
+  "Verify the ID before submitting.", "Invalid output format!", "Call a tool, or finish with <check>",
+  "The response was cut off. Give a shorter", "No complete reply was received. Call an available tool",
+].some(prefix => text.startsWith(prefix));
+
 function roleOf(m: TranscriptItem): string {
   if (m.role === "assistant") return "CRM Agent";
+  if (m.role === "tool") return "Tool Result";
   if (m.role === "user") {
     if (m.text.startsWith("Salesforce instance output:")) return "Salesforce Observation";
-    if (m.text.startsWith("Invalid output format!")) return "Format Reminder";
+    if (isReminder(m.text)) return "Format Reminder";
     return "User / Simulator";
   }
   return m.role;
 }
 
 function Item({ m, n }: { m: TranscriptItem; n: number }) {
-  const isObs = m.role === "user" && m.text.startsWith("Salesforce instance output:");
-  const isErr = m.role === "user" && m.text.startsWith("Invalid output format!");
+  const isObs = m.role === "tool" || m.role === "user" && m.text.startsWith("Salesforce instance output:");
+  const isErr = m.role === "user" && isReminder(m.text);
   return (
     <li className={`${s.item} ${isObs ? s.tool : ""} ${isErr ? s.bad : ""}`}>
       <div className={s.head}>
@@ -36,9 +43,6 @@ export default function Transcript({ turns, focus, onClose }: { turns: RunRecord
   const total = turns.reduce((a, t) => a + (t.traj?.length ?? 0), 0);
   const source = turns.find(t => t.prompt);
   const preamble = source?.prompt;
-  const official = source?.harness === "crmarena-react" || source?.harness === "langgraph-react-baseline-v1";
-  const promptSource = official ? `CRMArena-Pro ReAct · 1bc73aa${source?.extensions ? " + extensions" : ""}`
-    : source?.free ? "CRM free chat · legacy" : source?.harness === "langgraph-react" ? "Custom · legacy" : "Recorded";
   const models = [...new Set(turns.map((t) => t.model))].join(", ");
   const tokens = turns.reduce((a, t) => a + (t.tokens ? t.tokens.prompt + t.tokens.output : 0), 0);
   const cost = turns.reduce((a, t) => a + (t.cost ?? 0), 0);
@@ -56,21 +60,20 @@ export default function Transcript({ turns, focus, onClose }: { turns: RunRecord
   let step = 0;
   return (
     <Drawer
-      wide
       onClose={onClose}
       head={
         <span className={s.headIcon}>
           <Icon name="layers" size={18} />
         </span>
       }
-      title="Agent trajectory"
+      title="Full log"
       sub={[turns.length > 1 ? `${turns.length} runs` : "", `${total} messages`, models, `${num(tokens)} tokens`, cost > 0 ? `$${cost.toFixed(4)}` : ""]
         .filter(Boolean)
         .join(" · ")}
     >
       <div ref={box}>
         {preamble && (
-          <Fold title={`System Prompt · ${promptSource}`} hint={`${num(preamble.length)} chars`}>
+          <Fold title={`System Prompt · ${harnessLabel(source?.harness)}`} hint={`${num(preamble.length)} chars`}>
             <Pre text={preamble} max={preamble.length} />
           </Fold>
         )}

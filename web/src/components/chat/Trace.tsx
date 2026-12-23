@@ -20,11 +20,13 @@ export default function Trace({
   elapsed: number;
 }) {
   const [open, setOpen] = useState(live);
-  const was = useRef(done);
+  const was = useRef(done && !live); // a turn that just finished starts open, then folds
   useEffect(() => {
     if (done && !was.current) {
-      was.current = true;
-      const t = setTimeout(() => setOpen(false), 900);
+      const t = setTimeout(() => {
+        was.current = true;
+        setOpen(false);
+      }, 900);
       return () => clearTimeout(t);
     }
   }, [done]);
@@ -32,19 +34,19 @@ export default function Trace({
   const cur = steps[steps.length - 1];
   if (!calls.length) return null;
   const label = done
-    ? `Executed ${calls.length} ${calls.length === 1 ? "tool call" : "tool calls"}`
+    ? `Ran ${calls.length} ${calls.length === 1 ? "step" : "steps"} in Salesforce and on the results`
     : !cur
       ? "Connecting to Salesforce…"
       : cur.calls.some((c) => c.pending)
-        ? "Running tool…"
+        ? "Running a step…"
         : !cur.done
-          ? "Choosing next action…"
-          : "Reading observation…";
+          ? "Choosing the next step…"
+          : "Reading the result…";
   return (
     <section className={`${s.trace} ${open ? s.open : ""}`}>
       <button className={s.bar} onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        <Icon name="code" size={13} />
-        <span>{label}</span>
+        {done ? <Icon name="code" size={13} /> : <i className={s.orb} />}
+        <span className={done ? "" : s.busy}>{label}</span>
         <small>{fmtMs(elapsed)}</small>
         <Icon name="arrow" size={12} className={s.chev} />
       </button>

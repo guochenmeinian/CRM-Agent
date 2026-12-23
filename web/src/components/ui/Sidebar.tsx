@@ -1,53 +1,56 @@
 "use client";
 
-import type { ReactNode } from "react";
-import type { EnvStatus } from "@/lib/api";
+import { useEffect, useState, type ReactNode } from "react";
+import { chatUrl, lastChat } from "../chat/liveRuns";
+import Link from "next/link";
+import { motion } from "motion/react";
 import Icon from "./Icon";
 import styles from "./Shell.module.css";
 
 export default function Sidebar({
   open,
   onToggle,
-  servers,
-  nav,
+  page,
   children,
 }: {
   open: boolean;
   onToggle: () => void;
-  servers: EnvStatus[];
-  nav: ReactNode;
+  page: "chat" | "eval";
   children: ReactNode;
 }) {
+  const [chat, setChat] = useState("/");
+  useEffect(() => { setChat(chatUrl(lastChat())); }, [page]);
   return (
     <>
       <button
         className={`${styles.iconBtn} ${styles.sideToggle}`}
         aria-label="Toggle sidebar"
-        title={open ? "收起侧栏" : "展开侧栏"}
+        title={open ? "Hide sidebar" : "Show sidebar"}
         onClick={onToggle}
       >
         <Icon name="menu" size={18} />
       </button>
       <aside className={`${styles.sidebar} ${open ? "" : styles.sidebarClosed}`}>
         <div className={styles.me}>
-          <div className={styles.account} style={{ cursor: "default" }}>
+          <div className={styles.account}>
             <span className={styles.accountText}>
-              <b>CRMArena-Pro</b>
-              <small>LangGraph · ReAct</small>
+              <b>CRM Agent</b>
+              <small>Salesforce · CRMArena-Pro</small>
             </span>
           </div>
-          {servers.length > 0 && (
-            <div style={{ padding: "4px 10px 0", display: "flex", flexDirection: "column", gap: 3 }}>
-              {servers.map((st) => (
-                <div key={st.org_type} className={styles.envLine} title={st.url}>
-                  <i className={st.ok ? styles.okDot : styles.warnDot} />
-                  <span>{st.url}</span>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
-        <div className={styles.envNav}>{nav}</div>
+        <nav className={styles.envNav}>
+          <Link href={chat} onClick={e => { if (page === "chat") e.preventDefault(); }} className={page === "chat" ? styles.envOn : ""}>
+            {page === "chat" && <motion.i layoutId="nav" className={styles.navPill} />}
+            <Icon name="chat" size={16} />
+            Chat
+          </Link>
+          <Link href="/eval" className={page === "eval" ? styles.envOn : ""}>
+            {page === "eval" && <motion.i layoutId="nav" className={styles.navPill} />}
+            <Icon name="chart" size={16} />
+            Evaluation
+          </Link>
+        </nav>
         {children}
       </aside>
     </>
