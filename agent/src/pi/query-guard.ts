@@ -5,6 +5,8 @@ export function checkQuery(catalog: Catalog, name: string, query: string) {
   const objects = new Map(catalog.objects.map(o => [o.object.toLowerCase(), o]));
   const bare = query.replace(/'(?:\\.|[^'\\])*'/g, "''");
   if (name === "issue_sosl_query") {
+    if (!/^\s*FIND\s*\{/i.test(query))
+      throw Error("Expected complete SOSL: FIND {keywords} IN ALL FIELDS RETURNING ObjectName(Id). Retry with a searchable object and its fields.");
     const returning = bare.slice(bare.lastIndexOf("}") + 1).split(/\bRETURNING\b/i)[1];
     if (!returning) return;
     for (const match of returning.matchAll(/(?:^|,)\s*(\w+)\s*(?=\(|,|$)/g)) {
@@ -14,6 +16,8 @@ export function checkQuery(catalog: Catalog, name: string, query: string) {
     }
     return;
   }
+  if (/\sJOIN\s+\w/i.test(bare))
+    throw Error("SOQL does not support JOIN. Use a relationship path, an IN (SELECT ...) filter or analyze_datasets on separate query results.");
   // Ignore SELECT lists including relationship subqueries. Avoid guessing aliases or paths.
   if (/\(\s*SELECT\b/i.test(bare)) return;
   const order = bare.split(/\bORDER\s+BY\b/i)[1];

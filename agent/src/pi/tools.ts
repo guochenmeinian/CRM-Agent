@@ -44,7 +44,7 @@ const tools = {
   describe_object: tool(schemas.describe_object, "Check SOSL support (capabilities.searchable), field types, relationships and filterability. Filter only on filterable fields.",
     ({object}, ctx) => describeObject(ctx.catalog, object)),
   query_crm_soql: remote("issue_soql_query", "Default for Salesforce records, exact names, IDs, filters and aggregates. Bind previous IDs with IN :paid_orders.Id."),
-  search_crm_sosl: remote("issue_sosl_query", "Discover candidates by keyword with SOSL FIND on searchable objects only. Prefer SOQL for exact field matches."),
+  search_crm_sosl: remote("issue_sosl_query", "Keyword discovery on searchable objects only. Supply a complete SOSL query, e.g. FIND {warranty} IN ALL FIELDS RETURNING Knowledge__kav(Id, Title, FAQ_Answer__c LIMIT 10). Prefer SOQL for exact field matches."),
   analyze_datasets: tool(fetchSchema, "Run local DuckDB SQL (SELECT only) on previously returned named datasets. Cannot fetch new CRM records. Use for JOIN, grouping, windows or paging. No files, table functions or writes. Alias duplicate fields. Up to 10000 output rows.",
     ({query}, ctx) => analyze(query, ctx.read, ctx.signal)),
   load_skill: tool(schemas.load_skill, skillDescription, ({name}) => readSkill(name)),

@@ -40,3 +40,13 @@ test("SOQL aggregate sorting uses expressions and suggests known custom fields",
   check("SELECT OwnerId, COUNT(Id) total FROM Case GROUP BY OwnerId ORDER BY COUNT(Id) DESC");
   assert.throws(() => check("SELECT Id FROM Issue__c WHERE Description LIKE '%abc%'"), /Description__c/);
 });
+
+test("reject bare search terms and SQL joins before CRM execution, preserving valid lookups", () => {
+  const search = (q:string) => checkQuery(catalog, "issue_sosl_query", q);
+  for (const q of ["refund policy", "FIND 'refund' IN ALL FIELDS"])
+    assert.throws(() => search(q), /FIND [{]keywords[}]/);
+  search(" find {warranty} IN ALL FIELDS RETURNING Knowledge__kav(Id, Title, FAQ_Answer__c LIMIT 10)");
+  const select = (q:string) => checkQuery(catalog, "issue_soql_query", q);
+  assert.throws(() => select("SELECT c.Id FROM Case c JOIN OrderItem oi ON c.OrderItemId__c = oi.Id"), /IN .*SELECT/);
+  select("SELECT Id FROM Case WHERE Subject = 'How to join a call' AND OrderItemId__c IN (SELECT Id FROM OrderItem)");
+});
