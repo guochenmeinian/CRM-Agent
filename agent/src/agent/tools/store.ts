@@ -3,7 +3,7 @@ import pg from "pg";
 
 export type Stored = { key: string; expires: number };
 const TTL = 24 * 3600_000;
-const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_BYTES = 32 * 1024 * 1024;
 const expired = () => Error("Result expired or unavailable. Repeat the source query before continuing.");
 
 /** Private to the runtime. Only metadata goes into new graph checkpoints. */
@@ -28,7 +28,7 @@ export class ResultStore {
   async put(thread: string, value: unknown): Promise<Stored> {
     const data = JSON.stringify(value);
     const size = Buffer.byteLength(data);
-    if (size > MAX_BYTES) throw Error("Result exceeds 8 MiB. Aggregate in SOQL or select fewer fields.");
+    if (size > MAX_BYTES) throw Error("Result exceeds 32 MiB. Aggregate in SOQL or select fewer fields.");
     const ref = { key: randomUUID(), expires: Date.now() + this.ttl };
     if (this.pool) {
       await this.pool.query("INSERT INTO crm_results(thread,id,payload,expires_at) VALUES ($1,$2,$3,$4)", [

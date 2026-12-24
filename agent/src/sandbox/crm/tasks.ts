@@ -89,7 +89,7 @@ export interface CrmTask {
   revisedFrom?: number;
   /** Unique composite key across the 4 splits: e.g. b2b_0000, b2b_interactive_0000 */
   id: string;
-  /** Official integer task index in Salesforce/CRMArenaPro (0..2139) */
+  /** Official 0..2139, local revisions 10000+, local diagnostics 20000..20059. */
   idx: number;
   split: Split;
   org_type: OrgType;
@@ -214,6 +214,17 @@ export class CrmTasks {
       if (map.has(id) || this.revised.has(id)) throw Error(`Duplicate revised task ${id}`);
       const { required, ...fields } = revision;
       this.revised.set(id, { ...base, ...fields, id, revisedFrom: base.idx, metadata: { ...base.metadata, required } });
+    }
+    // Local extensions have their own namespace and never enter official splits.
+    const extensions: CrmTask[] = JSON.parse(readFileSync(join(AGENT_ROOT, "scripts/extension60.json"), "utf8"));
+    if (existsSync(this.fileOf("b2b"))) {
+      for (const {idx, task, query, metadata, persona, answer, reward_metric} of extensions) {
+        const id = "b2b_" + idx;
+        if (idx < 20000 || idx >= 20060 || map.has(id) || this.revised.has(id)) throw Error("Bad extension id " + id);
+        this.revised.set(id, {id, idx, task, query, metadata, persona, answer, reward_metric,
+          split:"b2b", org_type:"b2b", interactive:false, skill:TASK_SKILL[task],
+          agent_type: EXTERNAL_FACING_TASKS.has(task) ? "external" : "internal"});
+      }
     }
     this.cache = map;
     return map;

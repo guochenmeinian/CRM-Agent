@@ -5,6 +5,7 @@ import type { Catalog } from "../agent/tools/datasets.js";
 
 export interface Thread {
   messages: AgentMessage[];
+  checkpoint?: import("./context.js").Checkpoint;
   datasets: Catalog;
   nextId: number;
   /** Legacy state, never written by new turns. */

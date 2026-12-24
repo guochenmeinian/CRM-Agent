@@ -203,6 +203,7 @@ test("pi: compacted model request preserves the transcript and supports rereadin
       {tools:[["query_crm_soql",{dataset:"orders",query:"SELECT Id, Amount FROM Order"}]]},
       {tools:[["load_skill",{name:"sales"}]]},
       {tools:[["load_skill",{name:"sales"}]]},
+      {content:"100 orders in orders. Need last by Amount."},
       {tools:[["analyze_datasets",{dataset:"last_order",query:"SELECT * FROM orders ORDER BY Amount DESC LIMIT 1"}]]},
       {content:"order-99"},
     ],
@@ -216,10 +217,17 @@ test("pi: compacted model request preserves the transcript and supports rereadin
   assert.ok(stats[3].before > stats[3].after);
   const firstTool = (step:number) => requests[step].messages.find((m:any)=>m.role==="tool");
   assert.match(firstTool(2).content,/order-99/);
-  assert.doesNotMatch(firstTool(3).content,/order-99/);
-  assert.equal(JSON.parse(firstTool(3).content).total,100);
-  assert.equal(firstTool(2).tool_call_id,firstTool(3).tool_call_id);
-  assert.match(requests[4].messages.at(-1).content,/order-99/);
+  assert.equal(requests[3].tools,undefined);
+  assert.equal(requests[3].messages[0].role, "system");
+  assert.match(requests[3].messages[0].content, /Goal.*Evidence.*Progress.*Next/s);
+  assert.match(requests[3].messages[0].content, /failed query is not an empty result/);
+  assert.doesNotMatch(requests[4].messages[0].content, /Write a short handoff/);
+  assert.match(requests[3].messages.at(-1).content,/order-99/);
+  assert.match(requests[4].messages[1].content,/100 orders/);
+  assert.doesNotMatch(JSON.stringify(requests[4]),/order-99/);
+  assert.match(requests[5].messages.at(-1).content,/order-99/);
+  assert.equal(result.usage.length,6);
+  assert.ok((await threads.load("t1"))!.checkpoint);
   assert.match(JSON.stringify((await threads.load("t1"))!.messages),/order-0/);
   assert.match(result.calls[0].result,/order-0/);
 });
@@ -251,6 +259,22 @@ test("pi: truncated text is never submitted, even at the step limit", { skip }, 
   assert.equal(spent.result.answer, "");
   assert.equal(spent.result.error, "Truncated response");
   assert.equal(spent.requests.length, 1);
+});
+
+test("pi: the last call says so, and a tool call written as text is never submitted", { skip }, async t => {
+  const leak: Reply = {content:'<｜DSML｜ calls>\n<｜DSML｜ invoke name="query_crm_soql">\n</｜DSML｜ invoke>\n</｜DSML｜ calls>'};
+  const query: Reply = {tools:[["query_crm_soql",{dataset:"orders",query:"SELECT Id FROM Order"}]]};
+  const records = {"FROM Order":[{Id:"801"}]};
+  const last = await run(t, {maxTurns:2, extract:EXTRACT, records, replies:[query, ANSWER]});
+  assert.doesNotMatch(JSON.stringify(last.requests[0].messages), /No tool calls are left/);
+  assert.match(last.requests[1].messages.at(-1).content, /No tool calls are left/);
+  assert.doesNotMatch(JSON.stringify(last.result.traj), /No tool calls are left/);
+  const spent = await run(t, {maxTurns:2, extract:EXTRACT, records, replies:[query, leak]});
+  assert.equal(spent.result.answer, "");
+  assert.equal(spent.result.error, "Tool call written as text");
+  const early = await run(t, {maxTurns:3, extract:EXTRACT, replies:[leak, ANSWER]});
+  assert.match(early.requests[1].messages.at(-1).content, /did not run/);
+  assert.equal(early.result.answer, "Authority");
 });
 
 test("pi: prompt once for a missing comparison before accepting an ID", {skip}, async t => {

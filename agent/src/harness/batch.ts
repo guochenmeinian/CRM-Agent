@@ -8,6 +8,7 @@ import { coreTasks } from "../sandbox/crm/core12.js";
 import { filterTasks, type CrmTask, type CrmTasks, type EvalMode, type Split } from "../sandbox/crm/tasks.js";
 import type { Db } from "../store/db.js";
 import { summary, type RunRecord, type RunStore } from "../store/runs.js";
+import { disabled } from "../pi/features.js";
 import { PI, type Harness, type HarnessRunner } from "./types.js";
 import { runTask } from "./run.js";
 
@@ -43,8 +44,10 @@ export function batchTag(o: BatchOpts): string {
   return [
     o.harness ?? PI,
     label(o.model),
+    (o.harness ?? PI) === PI && disabled() ? "no-" + disabled() : "",
     o.split,
     cat,
+    cat === "core12" && o.limitPerCategory === 10 ? "extended1" : "",
     cat === "core12" && o.split === "b2b" && (o.limitPerCategory || 5) === 5 ? "reviewed1" : "",
     o.evalMode ?? "aided",
     o.privacyAwarePrompt ? "privacy-aware" : "",
@@ -173,7 +176,7 @@ export async function runBatch(
       created_at: createdAt,
       updated_at: new Date().toISOString(),
       wall_seconds: wallSeconds,
-      summary: s,
+      summary: { ...s, judge: process.env.CRM_JUDGE_MODEL || "turing-auto/gpt-6.2", without: harness === PI ? disabled() : "" },
       tasks: ordered,
     });
     return { tag, rows: ordered, summary: s, wallSeconds };

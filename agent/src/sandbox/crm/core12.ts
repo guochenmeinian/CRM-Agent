@@ -35,9 +35,9 @@ const TEST: Record<keyof typeof DEV, readonly number[]> = {
   invalid_config: [609, 656, 583, 637, 615, 587, 627, 634, 675, 658, 663, 596, 622, 668, 625, 677, 594, 646, 614, 674],
 };
 
-export type CoreSet = "dev" | "test";
+export type CoreSet = "dev" | "extension" | "test";
 export const CORE12 = Object.keys(DEV) as (keyof typeof DEV)[];
-export const CORE_SIZE: Record<number, CoreSet> = { 5: "dev", 20: "test" };
+export const CORE_SIZE: Record<number, CoreSet> = { 5: "dev", 10: "extension", 20: "test" };
 
 const places = new Map<number, { task: string; set: CoreSet; rank: number }>();
 for (const [set, ids] of [["dev", DEV], ["test", TEST]] as const) {
@@ -47,6 +47,11 @@ for (const [set, ids] of [["dev", DEV], ["test", TEST]] as const) {
 }
 
 export function corePlace(t: Pick<CrmTask, "task" | "idx" | "split" | "revisedFrom">): { set: CoreSet; rank: number } | null {
+  if (t.split === "b2b" && t.idx >= 20000 && t.idx < 20060) {
+    const rank = t.idx - 20000;
+    if (CORE12[rank % CORE12.length] !== t.task) throw Error("Bad extension category");
+    return { set: "extension", rank: rank + 1 };
+  }
   if (t.split === "b2b" && devRevisions[t.idx]?.task === t.task) return null;
   const p = places.get(t.revisedFrom ?? t.idx);
   return p?.task === t.task ? { set: p.set, rank: p.rank } : null;
@@ -54,7 +59,13 @@ export function corePlace(t: Pick<CrmTask, "task" | "idx" | "split" | "revisedFr
 
 export function coreTasks(split: CrmTask[], perCategory: number): CrmTask[] {
   const set = CORE_SIZE[perCategory];
-  if (!set) throw new Error("core12 requires 5 (dev) or 20 (test) per category");
+  if (!set) throw new Error("core12 requires 5 (dev), 10 (B2B combined) or 20 (test) per category");
+  if (set === "extension") {
+    if (split[0]?.split !== "b2b") throw Error("120 tasks require B2B single turn");
+    const extra = split.filter(t => corePlace(t)?.set === set).sort((a,b) => a.idx - b.idx);
+    if (new Set(extra.map(t => t.id)).size !== 60 || extra.length !== 60) throw Error("Missing extension records");
+    return [...coreTasks(split, 5), ...extra];
+  }
   const byRank = new Map(split.map(t => [t, corePlace(t)] as const).filter(([, p]) => p?.set === set).map(([t, p]) => [p!.rank, t]));
   return Array.from({ length: perCategory * CORE12.length }, (_, i) => {
     const task = byRank.get(i + 1);

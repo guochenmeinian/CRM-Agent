@@ -95,13 +95,20 @@ class Episode:
         else:
             split_name = f"{org_type}_interactive" if interactive else org_type
             revision = None
-            if split_name == "b2b" and idx >= 10000:
+            if split_name == "b2b" and idx >= 20000:
+                extra = json.loads(Path(__file__).with_name("extension60.json").read_text("utf-8"))
+                task = next(t for t in extra if t["idx"] == idx)
+                task.pop("evidence")
+            elif idx >= 20000:
+                raise ValueError("Extension tasks require B2B single turn")
+            elif split_name == "b2b" and idx >= 10000:
                 revisions = json.loads(Path(__file__).with_name("reviewed_dev60.json").read_text("utf-8"))
                 revision = revisions.get(str(idx - 10000))
                 if not revision or revision["idx"] != idx:
                     raise ValueError(f"Unknown B2B revision {idx}")
             source = idx - 10000 if revision else idx
-            task = next(t for t in json.loads((data / f"tasks_{split_name}.json").read_text("utf-8")) if t["idx"] == source)
+            if idx < 20000:
+                task = next(t for t in json.loads((data / f"tasks_{split_name}.json").read_text("utf-8")) if t["idx"] == source)
             if revision:
                 if revision["task"] != task["task"]:
                     raise ValueError(f"Category mismatch for {idx}")
@@ -109,7 +116,7 @@ class Episode:
                 task["metadata"]["required"] = revision["required"]
             agent_type = "external" if task["task"] in EXTERNAL_FACING_TASKS else "internal"
 
-        judge_model = os.getenv("CRM_JUDGE_MODEL") or "gpt-4o-2024-08-06"
+        judge_model = os.getenv("CRM_JUDGE_MODEL") or "turing-auto/gpt-6.2"
         env_cls = InteractiveChatEnv if interactive else ChatEnv
         env = env_cls(
             tasks={idx: task},

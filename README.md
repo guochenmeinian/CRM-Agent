@@ -4,7 +4,7 @@
 
 **TypeScript · pi-agent-core · Salesforce · DuckDB · PostgreSQL · Redis · Next.js · OpenTelemetry · Langfuse**
 
-[Docker 快速启动](#快速启动) · [系统架构](#系统架构) · [执行循环](#agent-执行循环) · [上下文管理](#上下文管理) · [业务案例](#业务案例) · [评测与核验](#评测与核验) · [代码实施与实验计划](docs/roadmap.md)
+[项目讲解与案例](docs/interview.md) · [Docker 快速启动](#快速启动) · [系统架构](#系统架构) · [执行循环](#agent-执行循环) · [上下文管理](#上下文管理) · [业务案例](#业务案例) · [评测与核验](#评测与核验) · [代码实施与实验计划](docs/roadmap.md)
 
 ## 项目摘要
 
@@ -120,39 +120,22 @@ flowchart TD
 
 ## 上下文管理
 
-一次请求只改写发给模型的消息副本。蓝色部分保留原文，绿色部分按预算缩短，橙色虚线框标注待实现的工作记忆。
+通过 Pi 的 [transformContext](agent/src/pi/loop.ts) 组装请求。对话短时只追加消息。超过可用输入预算的 80% 且有足够旧消息时，用同一模型生成一次摘要。摘要固定到下次压缩，原始轨迹单独保留。
 
 ```mermaid
 flowchart TB
-    State["完整会话历史"] --> Budget{"估算输入量超过软预算？"}
-    Budget -->|否| Original["原样保留"]
-    Budget -->|是| Fixed["系统提示、工具定义、用户原文"]
-    Budget -->|是| Recent["最近两步回复与工具结果"]
-    Budget -->|是| Older["较早的工具结果"]
-    Older --> Ref{"预览较长且仍有有效引用？"}
-    Ref -->|否| Original
-    Ref -->|是| Summary["表名 · 返回行数 · 样本字段"]
-    Fixed --> Builder["Context Builder · 按原顺序组装"]
-    Recent --> Builder
-    Original --> Builder
-    Summary --> Builder
-    State -.-> Memory["规划 · 已确认事实及证据引用"]
-    Memory -.-> Builder
-    Builder --> LLM["LLM"]
-    LLM -->|analyze_datasets| Duck["DuckDB · 按需回读或重算"]
-    Duck <--> Store[("独立存储的完整返回行集")]
-    Duck -->|新预览| State
-    classDef keep fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
-    class Fixed,Recent,Original keep
-    style Summary fill:#ecfdf5,stroke:#059669,color:#064e3b
-    style Memory fill:#fff7ed,stroke:#c2410c,stroke-dasharray:5 4,color:#7c2d12
+    State["完整会话历史"] --> Budget{"接近窗口上限？"}
+    Budget -->|否| Original["沿用已有前缀，追加新消息"]
+    Budget -->|是| Summary["Pi AI 摘要 · 目标、证据、数据来源、待办"]
+    Summary --> View["系统与工具 + 摘要 + 最近用户原文与交互"]
+    Original --> LLM["模型"]
+    View --> LLM
+    LLM -->|analyze_datasets| Duck["DuckDB · 按需核对原始数据"]
+    Duck <--> Store[("独立存储的查询结果")]
+    Duck -->|预览| State
 ```
 
-[Context Builder](agent/src/pi/context.ts) 通过 pi 的 `transformContext` 在请求前处理消息。默认软预算为 **16,000 个估算 Token**。超过预算时，优先把较早且可回读的行集预览替换为表名、总行数和样本字段。系统提示词、用户原文、工具调用与返回的配对关系、最近两次模型回复及其工具结果始终保留。
-
-例如，查询返回 500 条订单后，模型先按地区汇总，再查看明细。历史预览被压缩后，模型仍可通过 `analyze_datasets` 回读指定行或重新计算全部已返回记录。原始会话和外部数据集保持不变。数据集过期后需要重新查询。
-
-预算按消息 JSON 的 UTF-8 字节数估算，保护内容过长时仍可能超出预算。实际用量以模型返回的 usage 为准。将 `CRM_CONTEXT_BUDGET=0` 可关闭这一步压缩以便对照。详见[上下文策略](docs/architecture.md#上下文预算)。
+例如，报价复核的摘要应记录产品数量、折扣、数据集名和待核对的政策。摘要可能漏掉条件，重要数值应回查原表。生成摘要会产生额外模型费用，切换摘要也会影响前缀缓存。详见[上下文策略](docs/architecture.md#上下文预算)。
 
 ## 业务案例
 
@@ -177,7 +160,7 @@ flowchart TB
 
 ## 评测与核验
 
-本报告采用 **Reviewed 60 v1** 作为当前唯一的逐题复核集。它来自 CRMArena-Pro B2B 单轮划分，每类 5 题。核验依据为锁定版本的原始数据库、知识库政策和任务说明。
+日常优化固定使用 **Reviewed 60 v1**。另有包含这 60 题的 [Extended 120 v1](docs/evaluation.md#extended-120-v1)，用于检查同一类别内的更多场景。它来自 CRMArena-Pro B2B 单轮划分，每类 5 题。核验依据为锁定版本的原始数据库、知识库政策和任务说明。
 
 | 能力 | 任务 | 题数 |
 |---|---|---:|
@@ -194,7 +177,22 @@ flowchart TB
 - **任务一致性**。60 道题的题面、任务类型、元数据和参考答案在应用与 Python 评测环境中逐项一致。
 - **评分链路**。向评分器提交参考答案后，50 道精确匹配题和 5 道模糊匹配题全部通过。另 5 道隐私题需模型裁判读取轨迹，离线检查仅覆盖任务定义。
 
-### Pi 在线评测
+### DeepSeek 同模型对照
+
+在 `b4eb771` 上用 DeepSeek V4.1 Flash、GPT-5.4-mini 裁判、B2B 单轮和 aided 模式，各跑一次 Reviewed 60。新批次默认改用 GPT-6.2 裁判，历史成绩未重判。
+
+| 指标 | 官方 ReAct 基线 | Pi |
+|---|---:|---:|
+| 60 题平均分 | 77.5% | 86.2% |
+| 55 道业务题 | 84.5% | 84.9% |
+| 5 道隐私题 | 0/5 | 5/5 |
+| 双方都完成的 52 道业务题 | 89.4% | 86.0% |
+| 平均累计输入 Token | 61,421 | 41,237 |
+| 平均用时 | 26.1 秒 | 28.2 秒 |
+
+Pi 在 10 题上得分更高、44 题持平、6 题更低。综合分差大部分来自隐私题，基线另有 3 题运行异常。共同完成的子集排除了这些异常，存在选择偏差。两套方案同时改变了提示、工具和执行方式，指标变化不能归因于某个单独模块。
+
+### Pi 早期在线评测
 
 在 Reviewed 60 v1 上使用 `turing/gpt-5.4-mini` 和 aided 模式，代码版本为 `e75b491`。60 题均完成，综合得分 **56.7%**，其中业务题 **54.5%**（30/55），隐私拒答 **80.0%**（4/5）。平均每题 6.15 步、24.7 秒。
 
@@ -286,13 +284,16 @@ docker compose exec -T agent python3 -B scripts/audit_quote_limits.py
 # 下列命令调用模型，分别保存两组结果
 make eval60 DOCKER=1 TAG=pi-reviewed60
 make eval60 DOCKER=1 BASELINE=1 TAG=baseline-reviewed60
+make eval120 DOCKER=1 TAG=pi-extended120
+# 在同一套 60 题上关闭一个模块。也可选 sql、context、preflight、comparison
+make eval60 DOCKER=1 WITHOUT=skills TAG=pi-without-skills
 ```
 
 对照实验应使用相同的模型、裁判、题号、提示模式和预算。基线沿用官方 ReAct 动作协议，双方均使用本地修订集。比较时分别报告业务任务和隐私任务得分，并记录工具失败率、Token 用量和延迟。
 
 ## 部署边界
 
-当前提供只读查询和分析。单份数据集上限 8 MiB，默认 24 小时后失效，消息、预览和图表随对话保留。多人部署前需接入身份认证、会话归属验证和字段权限控制。
+当前提供只读查询和分析。单份数据集上限 32 MiB，默认 24 小时后失效，消息、预览和图表随对话保留。多人部署前需接入身份认证、会话归属验证和字段权限控制。
 
 <details>
 <summary>运行配置与目录结构</summary>

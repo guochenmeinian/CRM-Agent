@@ -1,4 +1,4 @@
-.PHONY: help init setup docker-data docker-index docker-doctor docker-test baseline-source baseline-install install crm-data crm-sync crm-index api web dev up build ps down logs sh test test-baseline typecheck doctor eval eval60 eval240 list
+.PHONY: help init setup docker-data docker-index docker-doctor docker-test baseline-source baseline-install install crm-data crm-sync crm-index api web dev up build ps down logs sh test test-baseline typecheck doctor eval eval60 eval120 eval240 list
 
 help:
 	@echo "CRM Agent"
@@ -27,7 +27,7 @@ help:
 	@echo ""
 	@echo "评测"
 	@echo "  make eval60 DOCKER=1                                   写入 Docker 评测面板和 Langfuse（需 obs）"
-	@echo "  make eval60 / make eval240                             固定 12 类，每类 5 / 20 题，两组不重叠"
+	@echo "  make eval60 / eval120 / eval240                       B2B 单轮，每类 5 / 10 / 20 题，120 包含 60"
 	@echo "  make list                                             查看 4 个官方划分与 22 类任务分布"
 	@echo "  make eval ORG=b2b L=1                                 跑 1 道 B2B 单轮真题"
 	@echo "  make eval ORG=b2b CAT=lead_qualification L=5          按官方 task_category 评测"
@@ -156,8 +156,8 @@ typecheck:
 doctor:
 	cd agent && npm run doctor -- $(M)
 
-eval60 eval240:
-	$(MAKE) eval CAT=core12 PER_CAT=$(if $(filter eval60,$@),5,20)
+eval60 eval120 eval240:
+	$(MAKE) eval CAT=core12 PER_CAT=$(if $(filter eval60,$@),5,$(if $(filter eval120,$@),10,20))
 
 # The container shares Postgres and the Langfuse project used by the dashboard.
 EVAL_CMD = $(if $(filter 1 true,$(DOCKER)),$(DOCKER_NODE) cli/eval,cd agent && npx tsx src/cli/eval.ts)
@@ -170,7 +170,7 @@ eval:
 	  $(if $(filter 1 true,$(BASELINE)),--harness crmarena-react,$(if $(HARNESS),--harness $(HARNESS),)) \
 	  --per_category $(if $(and $(filter core12,$(CAT)),$(filter 0,$(PER_CAT))),5,$(PER_CAT)) \
 	  --limit $(L) \
-	  $(if $(TAG),--tag $(TAG),) $(if $(M),--model $(M),)
+	  $(if $(TAG),--tag $(TAG),) $(if $(M),--model $(M),) $(if $(WITHOUT),--without $(WITHOUT),)
 
 # Field catalog and knowledge articles used by the agent tools, read from Salesforce.
 crm-index:

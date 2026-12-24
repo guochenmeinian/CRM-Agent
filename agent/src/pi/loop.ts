@@ -9,10 +9,12 @@
 import { Agent, type AgentMessage, type AgentTool, type StreamFn } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, TextContent, ToolCall as PiToolCall } from "@earendil-works/pi-ai";
 import { context, type Span } from "@opentelemetry/api";
+import { compactPrompt } from "../agent/prompts.js";
 import { comparisonReminder } from "./comparison.js";
-import { decideTurn } from "./turn.js";
+import { decideTurn, LAST_CALL } from "./turn.js";
 import type { Core } from "../agent/tools/core.js";
-import { buildContext } from "./context.js";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import { buildContext, contextBudget } from "./context.js";
 import { ToolSession } from "./tool-session.js";
 import type { ResultStore } from "../agent/tools/store.js";
 import type { ModelOption, Usage } from "../models.js";
@@ -27,6 +29,7 @@ const PREVIEW_CHARS = 800;
 const FLUSH_MS = 60;
 
 export interface LoopOptions {
+  off?: import("./features.js").Disabled;
   ep: EnvOpened;
   store: ResultStore;
   thread: string;
@@ -43,7 +46,7 @@ export interface LoopOptions {
   streamFn?: (answerNow: () => boolean) => StreamFn;
 }
 
-type ContextStep = ReturnType<typeof buildContext>["stats"] & { step: number; prompt: number };
+type ContextStep = Awaited<ReturnType<typeof buildContext>>["stats"] & { step: number; prompt: number };
 
 export interface LoopResult {
   contextSteps: ContextStep[];
@@ -84,7 +87,7 @@ export async function runLoop(o: LoopOptions, opening: { system: string } & (Thr
   const calls: ToolCall[] = [];
   const usage: Usage[] = [];
   const contextSteps: ContextStep[] = [];
-  let pendingContext: ReturnType<typeof buildContext>["stats"] | undefined;
+  let pendingContext: Awaited<ReturnType<typeof buildContext>>["stats"] | undefined;
   let steps = 0;
   let compared = false;
   let userStart = 0;
@@ -112,13 +115,33 @@ export async function runLoop(o: LoopOptions, opening: { system: string } & (Thr
   /** Asked before a model call, it means that this call is the last one and has to be an answer. */
   const spent = () => turn >= ep.max_turns || steps >= o.maxSteps;
 
+  const model = piModel(o.model);
+  const limit = model.contextWindow - model.maxTokens - 2048;
+  if (limit <= 0) throw Error("Model context window too small for configured output tokens");
+  const budget = Math.min(limit, o.contextBudget ?? contextBudget(limit));
+  let checkpoint = saved?.checkpoint;
+  const summarize = async (source: string) => {
+    const stream = o.streamFn?.(() => true) ?? modelStream(o.model, () => true, true);
+    const result = await (await stream(model, normalizeContext({
+      systemPrompt: compactPrompt,
+      messages: [{role:"user",content:source,timestamp:0}],
+    }), {signal:o.signal})).result();
+    const u = result.usage;
+    usage.push({prompt:u.input+u.cacheRead+u.cacheWrite,cache_read:u.cacheRead,output:u.output});
+    if (result.stopReason !== "stop") throw Error("Incomplete summary");
+    return textOf(result.content);
+  };
+
   const agent = new Agent({
-    initialState: { model: piModel(o.model), tools, systemPrompt: opening.system, messages: saved?.messages.filter(m => m.role !== "system") },
+    initialState: { model, tools, systemPrompt: opening.system, messages: saved?.messages.filter(m => m.role !== "system") },
     transformContext: async history => {
-      const {messages,stats} = buildContext(history,session.snapshot().datasets,o.contextBudget);
+      const view = await buildContext(history,checkpoint,limit,budget,summarize);
+      o.signal.throwIfAborted();
+      checkpoint = view.checkpoint;
+      const {messages,stats} = view;
       pendingContext = stats;
       generation?.setAttributes(attrs({"langfuse.observation.metadata.context":stats}));
-      return messages;
+      return spent() ? [...messages, user(LAST_CALL)] : messages;
     },
     streamFn: (o.streamFn ?? ((now) => modelStream(o.model, now)))(spent),
     finishTurn: async ({ message }) => {
@@ -132,8 +155,8 @@ export async function runLoop(o: LoopOptions, opening: { system: string } & (Thr
         return;
       }
       // Leave budget for one analysis and one final reply. Never force an unbounded loop.
-      if (!compared && turn + 2 <= ep.max_turns && steps + 2 <= o.maxSteps) {
-        const hint = comparisonReminder(decision.content, calls.slice(userStart));
+      if (o.off !== "comparison" && !compared && turn + 2 <= ep.max_turns && steps + 2 <= o.maxSteps) {
+        const hint = comparisonReminder(decision.content, calls.slice(userStart), o.off !== "sql");
         if (hint) {
           compared = true;
           agent.steer(user(hint));
@@ -219,7 +242,7 @@ export async function runLoop(o: LoopOptions, opening: { system: string } & (Thr
   if (agent.state.errorMessage) throw Error(agent.state.errorMessage);
 
   return {
-    thread: { messages: agent.state.messages, ...session.snapshot() },
+    thread: { messages: agent.state.messages, checkpoint, ...session.snapshot() },
     fresh: agent.state.messages.slice(saved ? before : 0).map(recorded),
     answer, last, end, turn, usage, contextSteps,
     calls: calls.sort((a, b) => a.seq - b.seq),

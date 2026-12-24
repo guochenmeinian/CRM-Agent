@@ -1,6 +1,7 @@
 import { ResultStore } from "../agent/tools/store.js";
 /** Runs one episode with the pi loop. The comparison runner keeps its own tool contracts. */
 import { agentMessages, loadCatalog } from "../agent/prompts.js";
+import { disabled } from "./features.js";
 import { piDefinitions } from "./tools.js";
 import type { HarnessResult, HarnessRunner } from "../harness/types.js";
 import { openCrmEnvironment, type OpenEnv } from "../sandbox/crm/environment.js";
@@ -21,6 +22,7 @@ const volatileStores = new WeakMap<ThreadStore, ResultStore>();
 
 export function makePiRunner(deps: PiDeps = {}): HarnessRunner {
   return async (task, model, dir, timeoutMs, params, emit) => {
+    const off = disabled();
     const env = (deps.openEnv ?? openCrmEnvironment)({ timeoutMs });
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(params.signal ? [params.signal] : [])]);
     // Closing the environment also ends a Salesforce call that is still in flight.
@@ -57,17 +59,17 @@ export function makePiRunner(deps: PiDeps = {}): HarnessRunner {
         evalMode,
         model: model.id,
         catalog,
-        core: true, pi: true,
+        core: true, pi: true, off,
         free: ep.free,
       });
       const r = await runLoop(
         {
           ep, env, model, emit, signal, store, thread: params.thread ?? "local",
-          core: { catalog, tools: piDefinitions(ep.tools, ep.free) },
+          core: { catalog, tools: piDefinitions(ep.tools, ep.free, off) }, off,
           maxSteps: ep.max_turns * (ep.interactive ? (deps.maxUserTurns ?? 10) + 1 : 1),
           stream: params.stream,
           streamFn: deps.streamFn,
-          contextBudget: deps.contextBudget,
+          contextBudget: off === "context" ? 0 : deps.contextBudget,
         },
         { ...saved, system: system.content },
         saved ? (params.instruction ?? "") : question.content,

@@ -194,7 +194,7 @@ async function runTaskInner(deps: RunDeps, task: CrmTask, model: ModelOption, op
       },
       notify,
     );
-    steps = r.usage.length;
+    steps = Array.isArray(r.agent_info.contextSteps) ? r.agent_info.contextSteps.length : r.usage.length;
     usage.push(...r.usage);
     prompt = r.prompt;
     answer = r.answer;

@@ -2,7 +2,7 @@ import type { ToolCall } from "../sandbox/types.js";
 
 /** A cheap warning for ID selection across several grouped CRM results.
  * No business-specific ranking logic or access to reference answers. */
-export function comparisonReminder(answer: string, calls: ToolCall[]): string | undefined {
+export function comparisonReminder(answer: string, calls: ToolCall[], sql = true): string | undefined {
   if (!/^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/.test(answer)) return;
   const grouped = new Map<string, string[]>();
   const combined: string[][] = [];
@@ -19,6 +19,6 @@ export function comparisonReminder(answer: string, calls: ToolCall[]): string | 
   for (const [key, tables] of grouped) {
     if (tables.length < 2 || combined.some(inputs => tables.every(table => inputs.includes(table)))) continue;
     return "Verify the ID before submitting. Grouped datasets " + tables.join(", ") + " share " + key +
-      ". Use analyze_datasets to compare the relevant aggregates by key, keeping tied candidates and applying the requested priorities in order. Do not match by row position.";
+      ". " + (sql ? "Use analyze_datasets to compare" : "Compare") + " the relevant aggregates by key, keeping tied candidates and applying the requested priorities in order. Do not match by row position.";
   }
 }

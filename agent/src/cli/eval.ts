@@ -9,6 +9,7 @@
  *     npm run eval -- --org_type b2b --task_category private_customer_information --privacy_aware_prompt
  *     npm run eval -- --org_type b2b --task_category core12 --per_category 5 --harness crmarena-react   # official baseline
  */
+import { disabled } from "../pi/features.js";
 import { closeRedis } from "../redis.js";
 import { parseArgs } from "node:util";
 import { loadConfig, loadDotenv } from "../config.js";
@@ -99,6 +100,7 @@ async function main(): Promise<void> {
       per_category: { type: "string", default: "0" },
       limit: { type: "string", default: "0" },
       concurrency: { type: "string", default: "0" },
+      without: { type: "string", default: "" },
       model: { type: "string", default: "" },
       tag: { type: "string", default: "" },
       resume: { type: "boolean", default: false },
@@ -124,6 +126,10 @@ async function main(): Promise<void> {
   if (!isEvalMode(values.agent_eval_mode!)) throw new Error("--agent_eval_mode must be aided or default");
 
   const { harness } = values;
+  if (values.without) {
+    if (harness !== PI) throw Error("--without requires crm-pi");
+    process.env.CRM_PI_WITHOUT = disabled(values.without);
+  }
   if (!isHarness(harness)) throw new Error(`--harness must be ${PI} / ${CORE} or ${BASELINE}`);
 
   const model = resolveModel(config, values.model);

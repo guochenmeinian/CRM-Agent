@@ -8,8 +8,10 @@ import { resolve } from "../agent/tools/results.js";
 import type { ToolDefinition } from "../agent/tools/index.js";
 import type { Catalog } from "../agent/prompts.js";
 import type { CrmEnv } from "../sandbox/crm/environment.js";
+import type { Disabled } from "./features.js";
 
 type Context = {
+  off?: Disabled;
   catalog: Catalog;
   env: CrmEnv;
   read: (name: string) => Promise<unknown>;
@@ -26,7 +28,7 @@ function tool<S extends z.ZodType>(schema: S, description: string, run: (args: z
 
 function remote(name: string, description: string) {
   return tool(fetchSchema, description, async ({query}, ctx) => {
-    checkQuery(ctx.catalog, name, query);
+    if (ctx.off !== "preflight") checkQuery(ctx.catalog, name, query);
     // Translate only explicit :table.Field references, outside quoted strings and date literals.
     const data: Record<string, unknown> = {};
     for (const match of query.matchAll(/'(?:\\.|[^'\\])*'|:([a-z][a-z0-9_]{0,47})(?:\.\w+)+/g)) {
@@ -53,8 +55,9 @@ const tools = {
     async (args, ctx) => renderChart(args, await ctx.read(args.source))),
 };
 
-export function piDefinitions(available: ToolDefinition[], free: boolean): ToolDefinition[] {
+export function piDefinitions(available: ToolDefinition[], free: boolean, off: Disabled = ""): ToolDefinition[] {
   return Object.entries(tools)
+    .filter(([name]) => !(off === "skills" && name === "load_skill" || off === "sql" && name === "analyze_datasets"))
     .filter(([name, {bridgeName}]) => (free || name !== "chart") && (!bridgeName || available.some(t => t.function.name === bridgeName)))
     .map(([name, {description, parameters}]) => ({type: "function", function: {name, description, parameters}}));
 }

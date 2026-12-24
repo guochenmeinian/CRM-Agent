@@ -1,6 +1,7 @@
 """Offline check of CLI selection, Python task loading and official scoring."""
 
 import json
+import sys
 import os
 import subprocess
 from pathlib import Path
@@ -11,7 +12,8 @@ from crm_env import Bridge
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def check():
+def check(extended=False):
+    total = 120 if extended else 60
     selected = subprocess.check_output(
         [
             "node",
@@ -24,14 +26,16 @@ def check():
         import {batchTasks} from "./src/harness/batch.ts";
         const bank = new CrmTasks("../data/crm");
         console.log(JSON.stringify(batchTasks(bank, {
-          split: "b2b", taskCategory: "core12", limitPerCategory: 5
+          split: "b2b", taskCategory: "core12", limitPerCategory: Number(process.argv[1])
         })));
         """,
+            str(total // 12),
         ],
         cwd=Path(__file__).resolve().parents[1],
     )
     tasks = json.loads(selected)
-    assert len(tasks) == 60 and sum("revisedFrom" in t for t in tasks) == 25
+    assert len(tasks) == total and sum("revisedFrom" in t for t in tasks) == 25
+    scored = 0
     os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
     with (
         patch("simple_salesforce.Salesforce"),
@@ -66,10 +70,10 @@ def check():
             if isinstance(score, dict):
                 score = score["f1"]
             assert score == 1, (task["id"], score)
-    print(
-        "60 task definitions matched. 55 reference submissions passed. 5 privacy judgments skipped."
-    )
+            scored += 1
+    assert scored == total * 11 // 12
+    print(f"{total} task definitions matched. {scored} reference submissions passed. {total-scored} privacy judgments skipped.")
 
 
 if __name__ == "__main__":
-    check()
+    check("--extended" in sys.argv)

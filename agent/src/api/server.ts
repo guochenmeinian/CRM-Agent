@@ -83,6 +83,8 @@ async function batches(db: Db) {
       privacy_aware_prompt: Boolean(r.privacy_aware_prompt),
       created_at: r.created_at,
       n: rows.length,
+      judge: r.summary?.judge ?? null,
+      without: r.summary?.without ?? "",
       score: all.score ?? 0,
       business_score: all.business_score ?? null,
       confidentiality_score: all.confidentiality_score ?? null,
@@ -301,7 +303,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     };
     if (opts.taskCategory === "core12") {
       opts.limitPerCategory ||= 5;
-      if (!CORE_SIZE[opts.limitPerCategory]) throw new HttpError(400, "core12 每类仅支持 5 或 20 题");
+      if (opts.limitPerCategory === 10 && split !== "b2b") throw new HttpError(400, "120 题仅支持 B2B 单轮");
+      if (!CORE_SIZE[opts.limitPerCategory]) throw new HttpError(400, "core12 每类仅支持 5、10 或 20 题");
     }
     if (b.task_ids !== undefined && !(Array.isArray(b.task_ids) && b.task_ids.every((id) => typeof id === "string"))) {
       throw new HttpError(400, "task_ids 必须是题号数组");

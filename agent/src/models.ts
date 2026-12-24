@@ -87,6 +87,6 @@ export function catalog(config: Config): ModelOption[] {
 
 export function resolveModel(config: Config, id = ""): ModelOption | null {
   const all = catalog(config);
-  if (!id) return all.find((m) => m.id === config.defaultChatModel) ?? all[0] ?? null;
+  if (!id) return all.find((m) => m.id === config.defaultChatModel) ?? all.find(m => label(m).startsWith("deepseek")) ?? all[0] ?? null;
   return all.find((m) => m.id === id) ?? null;
 }

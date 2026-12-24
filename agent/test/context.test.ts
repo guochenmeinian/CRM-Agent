@@ -2,35 +2,47 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import type {AgentMessage} from "@earendil-works/pi-agent-core";
 import {buildContext,contextBudget} from "../src/pi/context.js";
+import {ResultStore} from "../src/agent/tools/store.js";
 
-const preview = JSON.stringify({result:"r1",total:500,items:Array.from({length:200},(_,i)=>({OrderId:i,Amount:i*10}))});
 const history = [
   {role:"system",content:"CRM instructions",timestamp:0},
   {role:"user",content:"统计本季度订单",timestamp:1},
   {role:"assistant",content:[]},
-  {role:"toolResult",toolCallId:"callA",toolName:"issue_soql_query",isError:false,content:[{type:"text",text:preview}],timestamp:3},
+  {role:"toolResult",toolCallId:"a",content:[{type:"text",text:"orders".repeat(1000)}]},
   {role:"assistant",content:[]},
+  {role:"toolResult",toolCallId:"b",content:[]},
+  {role:"toolResult",toolCallId:"c",content:[]},
   {role:"assistant",content:[]},
 ] as AgentMessage[];
-const refs = {r1:{key:"private-key",expires:100}};
-test("budget off, sufficient budget and expired results preserve messages",()=>{
-  assert.equal(contextBudget("0"),0);
-  assert.equal(contextBudget("-3"),16000);
-  for(const [budget,now] of [[0,0],[100000,0],[1,100]]) {
-    assert.deepEqual(buildContext(history,refs,budget,now).messages,history);
+test("window-relative threshold and hard guard",async()=>{
+  assert.equal(contextBudget(100000,"0"),0);
+  assert.equal(contextBudget(100000,"-3"),80000);
+  for(const budget of [0,80000]) {
+    const view = await buildContext(history,undefined,100000,budget,async()=>assert.fail());
+    assert.equal(view.messages,history);
   }
-  assert.deepEqual(buildContext(history,{},1,0).messages,history);
+  await assert.rejects(buildContext(history,undefined,100,0,async()=>""),/capacity/);
 });
-test("only old, recoverable previews shrink and the source transcript stays unchanged",()=>{
+test("summary is frozen across requests and keeps parallel calls intact",async()=>{
   const original=structuredClone(history);
-  const {messages,stats}=buildContext(history,refs,1,0);
-  assert.equal(stats.compacted,1);
-  assert.ok(stats.after<stats.before && stats.overBudget);
+  const view=await buildContext(history,undefined,100000,1000,async source=>{
+    assert.match(source,/orders/);
+    return "订单来自 orders，待统计";
+  });
+  assert.equal(view.stats.compacted,1);
   assert.deepEqual(history,original);
-  assert.deepEqual(messages.map(m=>m.role),history.map(m=>m.role));
-  assert.doesNotMatch(JSON.stringify(messages),/private-key/);
-  assert.equal(messages[1],history[1]);
-  assert.equal(messages[0],history[0]);
-  const failed=history.map(m=>m.role==="toolResult"?{...m,isError:true}:m);
-  assert.deepEqual(buildContext(failed,refs,1,0).messages,failed);
+  assert.equal(view.messages[2],history[1]);
+  assert.deepEqual(view.messages.slice(3),history.slice(4));
+  const resumed=await buildContext([...history,history[1]],view.checkpoint,100000,1000,async()=>assert.fail());
+  assert.deepEqual(resumed.messages.slice(0,-1),view.messages);
+  const failed=await buildContext(history,undefined,100000,1000,async()=>{throw Error()});
+  assert.ok(failed.stats.failed);
+  assert.equal(failed.messages,history);
+});
+test("result store accepts a 9 MiB value and rejects oversized results",async()=>{
+  const store=new ResultStore();
+  const value="x".repeat(9*1024*1024);
+  const ref=await store.put("test",value);
+  assert.equal(await store.get("test",ref),value);
+  await assert.rejects(store.put("test",value.repeat(4)),/32 MiB/);
 });

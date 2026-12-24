@@ -67,6 +67,11 @@ test("Core 12 selects disjoint, balanced batches across all four splits", async 
     assert.equal(bank.list(split).length, 2140);
     assert.ok(bank.list(split).every(t => t.revisedFrom == null));
     if (split === "b2b") {
+      const extended = batchTasks(bank, { ...options, limitPerCategory: 10 });
+      assert.deepEqual(extended.slice(0, 60), small);
+      assert.equal(new Set(extended.map(t => t.id)).size, 120);
+      assert.ok(extended.every(t => bank.get(t.id) === t && !large.includes(t) && !("evidence" in t)));
+      for (const cat of CORE12) assert.equal(extended.filter(t => t.task === cat).length, 10);
       assert.ok(!small.some(t => [630, 623, 1810].includes(t.idx)));
       assert.deepEqual(bank.get("b2b_0630")?.answer, [null]);
       assert.deepEqual(small.find(t => t.idx === 10630)?.answer, ["ka0Wt000000EnwvIAC"]);

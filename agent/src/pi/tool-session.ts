@@ -7,7 +7,7 @@ import type { Thread } from "./threads.js";
 import { execute } from "./tools.js";
 
 type Planned = { number: number; seq: number; args: ToolCall["arguments"] };
-type Dependencies = Pick<LoopOptions, "core" | "store" | "thread" | "env" | "signal">;
+type Dependencies = Pick<LoopOptions, "off" | "core" | "store" | "thread" | "env" | "signal">;
 
 /** All parallel calls read the same snapshot. Reserve names in issue order, never completion order. */
 export class ToolSession {
@@ -57,7 +57,7 @@ export class ToolSession {
       const table = typeof args.dataset === "string" ? args.dataset : undefined;
       if (table && (this.visible.has(table) || this.reservations.get(table) !== id))
         throw Error("Dataset name already used. Choose another name.");
-      const value = await execute(name, args, {catalog: core.catalog, read, signal, env});
+      const value = await execute(name, args, {catalog: core.catalog, read, signal, env, off: this.deps.off});
       const lineage: Lineage = { id: table ?? "step-" + this.call(id).number, inputs: [...inputs] };
       if (table && Array.isArray(value)) {
         signal.throwIfAborted();

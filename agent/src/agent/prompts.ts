@@ -6,6 +6,7 @@
  *
  * openingMessages() reproduces upstream ChatAgent.__init__ + reset(); the runner checks it against upstream.
  */
+import { featurePrompt, type Disabled } from "../pi/features.js";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +15,8 @@ import type { EnvOpened, Message } from "../sandbox/crm/environment.js";
 /** agent/prompts, from both src/agent and dist/agent. */
 export const PROMPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "prompts");
 const read = (path: string) => readFileSync(join(PROMPTS_DIR, path), "utf8");
+
+export const compactPrompt = read("agent/compact.md").trim();
 
 /** Python str.format with named fields: one pass, so substituted values are never re-parsed. */
 export function pyFormat(template: string, values: Record<string, string>): string {
@@ -119,9 +122,9 @@ export function timeText(metadata: Opening["metadata"], free: boolean, now = new
   return today ? `Today is ${today} (${today}T00:00:00Z). ${rule} Every period in the request is relative to this date.` : rule;
 }
 
-export function agentMessages(o: Opening & { catalog: Catalog; core?: boolean; pi?: boolean; free: boolean }): Message[] {
+export function agentMessages(o: Opening & { catalog: Catalog; core?: boolean; pi?: boolean; off?: Disabled; free: boolean }): Message[] {
   const task = [o.metadata.required, o.evalMode === "aided" ? o.metadata.optional : ""].map((t) => t?.trim()).filter(Boolean).join("\n\n");
-  const system = fill(read(o.pi ? "agent/pi.md" : o.core ? "agent/core.md" : "agent/system.md"), {
+  const system = fill(o.pi ? featurePrompt(read("agent/pi.md"), o.off ?? "") : read(o.core ? "agent/core.md" : "agent/system.md"), {
     audience: read(`agent/audience-${o.agentType}.md`).trim(),
     time: timeText(o.metadata, o.free) + (o.free ? `\n${fill(read("agent/time-chat.md"), { first: o.catalog.first, last: o.catalog.last }).trim()}` : ""),
     answer: read(`agent/answer-${o.free ? "chat" : "task"}.md`).trim(),
