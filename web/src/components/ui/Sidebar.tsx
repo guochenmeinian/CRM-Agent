@@ -24,8 +24,8 @@ export default function Sidebar({
     <>
       <button
         className={`${styles.iconBtn} ${styles.sideToggle}`}
-        aria-label="Toggle sidebar"
-        title={open ? "Hide sidebar" : "Show sidebar"}
+        aria-label="切换侧栏"
+        title={open ? "收起侧栏" : "展开侧栏"}
         onClick={onToggle}
       >
         <Icon name="menu" size={18} />
@@ -43,12 +43,12 @@ export default function Sidebar({
           <Link href={chat} onClick={e => { if (page === "chat") e.preventDefault(); }} className={page === "chat" ? styles.envOn : ""}>
             {page === "chat" && <motion.i layoutId="nav" className={styles.navPill} />}
             <Icon name="chat" size={16} />
-            Chat
+            对话
           </Link>
           <Link href="/eval" className={page === "eval" ? styles.envOn : ""}>
             {page === "eval" && <motion.i layoutId="nav" className={styles.navPill} />}
             <Icon name="chart" size={16} />
-            Evaluation
+            评测
           </Link>
         </nav>
         {children}

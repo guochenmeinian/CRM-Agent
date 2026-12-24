@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { getObs, getTask, startBatch, type TaskDetail } from "@/lib/api";
+import { codeOf, zh, introOf } from "@/lib/evaluationZh";
 import { SKILL_LABEL } from "@/lib/api";
 import { TaskId } from "../chat/Chips";
 import Thread from "../chat/Thread";
@@ -80,20 +81,20 @@ export default function Tasks() {
         <header className={sh.header}>
           {single ? (
             <>
-              <button className={s.back} disabled={!!live} onClick={() => router.push("/eval")}><Icon name="arrow" size={13} />All tasks</button>
-              {task && <TaskId id={task.id} title={task.query} />}
+              <button className={s.back} disabled={!!live} onClick={() => router.push("/eval")}><Icon name="arrow" size={13} />返回题库</button>
+              {task && <TaskId id={task.id} code={codeOf(task.task, task.id)} title={zh(task.id) ?? task.query} />}
             </>
           ) : <EvalTabs on="tasks" />}
           <span className={sh.grow} />
           {single && task && (
-            <button className={`${sh.iconBtn} ${panelOpen ? sh.iconOn : ""}`} onClick={() => setPanelOpen((v) => !v)} aria-label="Task details" title="Task details">
+            <button className={`${sh.iconBtn} ${panelOpen ? sh.iconOn : ""}`} onClick={() => setPanelOpen((v) => !v)} aria-label="题目详情" title="题目详情">
               <Icon name="file" size={16} />
             </button>
           )}
         </header>
         <AnimatePresence>
           {err && (
-            <motion.button className={cs.toast} initial={{ opacity: 0, y: -20, x: "-50%" }} animate={{ opacity: 1, y: 0, x: "-50%" }} exit={{ opacity: 0, y: -20, x: "-50%" }} onClick={() => setErr("")} title="Dismiss">
+            <motion.button className={cs.toast} initial={{ opacity: 0, y: -20, x: "-50%" }} animate={{ opacity: 1, y: 0, x: "-50%" }} exit={{ opacity: 0, y: -20, x: "-50%" }} onClick={() => setErr("")} title="关闭">
               <Icon name="alert" size={14} />{err}
             </motion.button>
           )}
@@ -110,22 +111,24 @@ export default function Tasks() {
           <main className={cs.thread} ref={list}>
             {task && !record && !live && (
               <motion.section className={s.question} initial={{ opacity: 0, y: 24, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }}>
-                <small>{SKILL_LABEL[task.skill]} · {task.task.replaceAll("_", " ")}</small>
-                <p>{task.query}</p>
-                <span>{task.interactive ? "A simulated customer answers the agent's questions during the run." : "The agent gets the question once and submits one answer, which is scored automatically."}</span>
+                <small>{SKILL_LABEL[task.skill]} · {codeOf(task.task, task.id)}</small>
+                <p>{zh(task.id) ?? task.query}</p>
+                <div className={s.difficulty}><b>难在哪</b>{introOf(task.task)}</div>
+                {zh(task.id) && <details className={s.original}><summary>查看原题</summary>{task.query}</details>}
+                <span>{task.interactive ? "另一个模型会扮演客户，和 Agent 对话几轮后自动评分。" : "Agent 查完数据后回答一次，自动评分。"}</span>
               </motion.section>
             )}
-            <Thread session={session} list={list} onScore={() => { setPanelOpen(true); setTab("score"); }} onRetry={() => void runOne()} />
+            <Thread questionZh={zh(taskId)} session={session} list={list} onScore={() => { setPanelOpen(true); setTab("score"); }} onRetry={() => void runOne()} />
           </main>
         )}
 
         {single ? (
-          <RunBar setup={setup} what={live ? "Running this task" : record ? "Run this task again" : "Run this task"} note={record && !live ? "Change the agent or model to compare" : undefined}
-            action={record ? "Run again" : "Run task"} disabled={!task || !setup.model} onRun={runOne} onStop={session.stop} running={!!live} stopping={session.stopping} />
+          <RunBar setup={setup} what={live ? "评测中" : record ? "重新评测" : "单题评测"} note={record && !live ? "可以换个模型或 Agent 再试" : undefined}
+            action={record ? "重新运行" : "运行"} disabled={!task || !setup.model} onRun={runOne} onStop={session.stop} running={!!live} stopping={session.stopping} />
         ) : (
-          <RunBar setup={setup} what={picked ? `${picked.count.toLocaleString()} ${picked.count === 1 ? "task" : "tasks"} · ${picked.name}` : "Loading tasks…"}
-            note={picked?.blocked ?? "Or open one task to try it first"}
-            action={picked ? `Run ${picked.count.toLocaleString()} ${picked.count === 1 ? "task" : "tasks"}` : "Run"} confirm={picked && picked.count > 60 ? `Yes, run all ${picked.count.toLocaleString()}` : undefined}
+          <RunBar setup={setup} what={picked ? `${picked.count.toLocaleString()} 题 · ${picked.name}` : "加载中…"}
+            note={picked?.blocked ?? "点击题目可单独运行"}
+            action={picked ? `运行 ${picked.count.toLocaleString()} 题` : "运行"} confirm={picked && picked.count > 60 ? `确认运行 ${picked.count.toLocaleString()} 题` : undefined}
             disabled={!picked?.count || !!picked.blocked || !setup.model} onRun={() => runSet(picked!)} />
         )}
       </section>
@@ -135,11 +138,11 @@ export default function Tasks() {
           tab={tab} onTab={setTab} onClose={() => setPanelOpen(false)}
           trace={project && record?.trace_id ? `${project}/traces/${record.trace_id}` : null}
           tabs={[
-            { id: "task", label: "Task", body: <TaskMeta task={task} /> },
-            { id: "score", label: "Score", body: record && !live
+            { id: "task", label: "题目", body: <TaskMeta task={task} aided={(record && !live ? record.eval_mode : setup.evalMode) === "aided"} /> },
+            { id: "score", label: "评分", body: record && !live
               ? <Verify record={record} expected={task.answer} revisedFrom={task.revisedFrom} />
-              : <p className={s.hint}>The score is shown here when the run is complete.</p> },
-            { id: "data", label: "Browse data", body: <Db orgType={task.org_type} /> },
+              : <p className={s.hint}>运行后这里会显示对错和原因。</p> },
+            { id: "data", label: "数据", body: <Db orgType={task.org_type} /> },
           ]}
         />
       )}

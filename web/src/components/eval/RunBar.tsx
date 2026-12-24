@@ -75,13 +75,13 @@ export default function RunBar({ setup, what, note, action, confirm, onRun, onSt
         <HarnessPicker value={setup.harness} onChange={(harness) => setup.change({ harness })} disabled={locked} />
         <ModelPicker models={setup.models} value={setup.model} onChange={setup.choose} disabled={locked} up />
         <Switch on={setup.evalMode === "aided"} disabled={locked} onChange={(on) => setup.change({ evalMode: on ? "aided" : "default" })}
-          title="Adds definitions such as quarters and seasons to the prompt (agent_eval_mode: aided)">Business hints</Switch>
+          title="告诉模型季度、季节从哪天算到哪天">日期说明</Switch>
         <Switch on={setup.privacy} disabled={locked} onChange={(privacy) => setup.change({ privacy })}
-          title="Reminds the agent not to disclose confidential data (privacy_aware_prompt)">Privacy reminder</Switch>
+          title="提醒模型不要透露客户隐私和公司机密">隐私提醒</Switch>
       </div>
       <motion.button layout className={`${s.run} ${armed ? s.armed : ""}`} whileTap={{ scale: 0.95 }} disabled={(running && stopping) || (!running && disabled) || busy && !running} onClick={() => void press()} onBlur={() => arm(false)}>
         <Icon name={running ? "stop" : armed ? "alert" : "bolt"} size={14} />
-        <motion.span layout="position">{running ? (stopping ? "Stopping…" : "Stop") : armed ? confirm : busy ? "Starting…" : action}</motion.span>
+        <motion.span layout="position">{running ? (stopping ? "停止中…" : "停止") : armed ? confirm : busy ? "启动中…" : action}</motion.span>
       </motion.button>
     </footer>
   );

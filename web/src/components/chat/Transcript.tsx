@@ -15,11 +15,11 @@ const isReminder = (text: string) => [
 
 function roleOf(m: TranscriptItem): string {
   if (m.role === "assistant") return "CRM Agent";
-  if (m.role === "tool") return "Tool Result";
+  if (m.role === "tool") return "查到的数据";
   if (m.role === "user") {
-    if (m.text.startsWith("Salesforce instance output:")) return "Salesforce Observation";
-    if (isReminder(m.text)) return "Format Reminder";
-    return "User / Simulator";
+    if (m.text.startsWith("Salesforce instance output:")) return "Salesforce 返回";
+    if (isReminder(m.text)) return "格式提醒";
+    return "用户";
   }
   return m.role;
 }
@@ -31,8 +31,8 @@ function Item({ m, n }: { m: TranscriptItem; n: number }) {
     <li className={`${s.item} ${isObs ? s.tool : ""} ${isErr ? s.bad : ""}`}>
       <div className={s.head}>
         <b>{roleOf(m)}</b>
-        {m.role === "assistant" && <small>Turn {n}</small>}
-        {isObs && <small>{num(m.text.length)} chars</small>}
+        {m.role === "assistant" && <small>第 {n} 次调用</small>}
+        {isObs && <small>{num(m.text.length)} 字符</small>}
       </div>
       {isObs ? <Pre text={m.text} max={1400} /> : <p className={s.text}>{m.text}</p>}
     </li>
@@ -66,14 +66,14 @@ export default function Transcript({ turns, focus, onClose }: { turns: RunRecord
           <Icon name="layers" size={18} />
         </span>
       }
-      title="Full log"
-      sub={[turns.length > 1 ? `${turns.length} runs` : "", `${total} messages`, models, `${num(tokens)} tokens`, cost > 0 ? `$${cost.toFixed(4)}` : ""]
+      title="模型看到的全部内容"
+      sub={[turns.length > 1 ? `${turns.length} 轮` : "", `${total} 条消息`, models, `${num(tokens)} tokens`, cost > 0 ? `$${cost.toFixed(4)}` : ""]
         .filter(Boolean)
         .join(" · ")}
     >
       <div ref={box}>
         {preamble && (
-          <Fold title={`System Prompt · ${harnessLabel(source?.harness)}`} hint={`${num(preamble.length)} chars`}>
+          <Fold title={`一开始收到的规则 · ${harnessLabel(source?.harness)}`} hint={`${num(preamble.length)} 字符`}>
             <Pre text={preamble} max={preamble.length} />
           </Fold>
         )}
@@ -81,7 +81,7 @@ export default function Transcript({ turns, focus, onClose }: { turns: RunRecord
           <section key={t.run_id} data-run={t.run_id} className={s.turn}>
             {turns.length > 1 && (
               <div className={s.turnHead}>
-                Run {k + 1}
+                第 {k + 1} 轮
                 <small>{usage(t)}</small>
               </div>
             )}

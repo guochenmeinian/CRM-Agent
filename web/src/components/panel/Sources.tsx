@@ -61,12 +61,12 @@ export default function Sources({ sources, focus, onFocus, live, empty }: {
       {!sources.length ? (
         <div className={s.empty}>
           <Icon name="layers" size={20} />
-          <p>{live ? "Waiting for the first result…" : empty}</p>
+          <p>{live ? "等待第一条结果…" : empty}</p>
         </div>
       ) : (
         <>
           <p className={s.lead}>
-            {live ? "Building the answer…" : "The answer was built from these steps. Select one to see its rows."}
+            {live ? "正在生成回答…" : "回答由以下步骤得出，点击可查看数据。"}
           </p>
           {width > 0 && (
             <motion.div className={s.graph} initial={false} animate={{ height }}>
@@ -103,7 +103,7 @@ export default function Sources({ sources, focus, onFocus, live, empty }: {
                       <code title={x.id}>{x.id}</code>
                     </small>
                     <b>{x.title}</b>
-                    <em>{x.info.rows != null ? `${num(x.info.rows)} ${x.info.rows === 1 ? "row" : "rows"}` : fmtMs(x.call.ms)}</em>
+                    <em>{x.info.rows != null ? `${num(x.info.rows)} 行` : fmtMs(x.call.ms)}</em>
                   </motion.button>
                 );
               })}
@@ -132,18 +132,18 @@ function Detail({ source, sources, onFocus, live }: { source: Source; sources: S
       </header>
       {inputs.length > 0 && (
         <p className={s.inputs}>
-          Reads
+          读取
           {inputs.map((x) => <button key={x.id} onClick={() => onFocus(x.id)}>{x.id} · {x.title}</button>)}
         </p>
       )}
-      <h3>{typeof call.args.query === "string" ? "Query" : "Rules"}</h3>
+      <h3>{typeof call.args.query === "string" ? "查询" : "规则"}</h3>
       <pre>{typeof call.args.query === "string" ? call.args.query : JSON.stringify(call.args, null, 2)}</pre>
       <h3>
-        Rows
-        {table && table.total > Math.min(ROWS, table.rows.length) && <small> first {Math.min(ROWS, table.rows.length)} of {num(table.total)}</small>}
+        数据
+        {table && table.total > Math.min(ROWS, table.rows.length) && <small> 前 {Math.min(ROWS, table.rows.length)} 行，共 {num(table.total)} 行</small>}
       </h3>
       {!table ? (
-        live ? <p className={s.quiet}>The preview is shown when the answer is complete.</p> : <pre>{call.result.slice(0, 1000)}</pre>
+        live ? <p className={s.quiet}>回答完成后显示预览。</p> : <pre>{call.result.slice(0, 1000)}</pre>
       ) : table.rows.length ? (
         <div className={s.table}>
           <table>
@@ -153,8 +153,8 @@ function Detail({ source, sources, onFocus, live }: { source: Source; sources: S
             </tbody>
           </table>
         </div>
-      ) : <p className={s.quiet}>No rows matched.</p>}
-      {info.expires && <p className={s.quiet}>Follow-up questions can reuse this result until {new Date(info.expires).toLocaleString()}.</p>}
+      ) : <p className={s.quiet}>没有匹配的数据。</p>}
+      {info.expires && <p className={s.quiet}>追问可复用此结果，有效期至 {new Date(info.expires).toLocaleString("zh-CN")}。</p>}
     </motion.section>
   );
 }

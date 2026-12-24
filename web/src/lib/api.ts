@@ -8,10 +8,10 @@ export const ORG_TYPES: OrgType[] = ["b2b", "b2c"];
 export type Split = "b2b" | "b2b_interactive" | "b2c" | "b2c_interactive";
 export const SPLITS: Split[] = ["b2b", "b2b_interactive", "b2c", "b2c_interactive"];
 export const SPLIT_LABEL: Record<Split, string> = {
-  b2b: "B2B Single-Turn",
-  b2b_interactive: "B2B Interactive",
-  b2c: "B2C Single-Turn",
-  b2c_interactive: "B2C Interactive",
+  b2b: "B2B 单轮",
+  b2b_interactive: "B2B 多轮",
+  b2c: "B2C 单轮",
+  b2c_interactive: "B2C 多轮",
 };
 
 export type EvalMode = "aided" | "default";
@@ -19,20 +19,14 @@ export const EVAL_MODES: EvalMode[] = ["aided", "default"];
 
 export type SkillGroup = "workflow" | "policy" | "text" | "database" | "confidentiality";
 export const SKILL_LABEL: Record<SkillGroup, string> = {
-  workflow: "Workflow Execution",
-  policy: "Policy Compliance",
-  text: "Information Retrieval",
-  database: "Database Querying",
-  confidentiality: "Confidentiality Awareness",
+  workflow: "业务流程",
+  policy: "政策判断",
+  text: "信息检索",
+  database: "数据分析",
+  confidentiality: "隐私保护",
 };
 
 export type RewardMetric = "exact_match" | "fuzzy_match" | "privacy_rejection";
-export const METRIC_LABEL: Record<RewardMetric, string> = {
-  exact_match: "exact_match",
-  fuzzy_match: "fuzzy_match (F1)",
-  privacy_rejection: "privacy_rejection",
-};
-
 export type FuzzyReward = {
   em: number;
   f1: number;
@@ -52,7 +46,7 @@ export type LastRun = {
 
 export type TaskRow = {
   revisedFrom?: number;
-  core: { set: "dev" | "test"; rank: number } | null;
+  core: { set: "dev" | "extension" | "test"; rank: number } | null;
   id: string;
   idx: number;
   split: Split;
@@ -132,6 +126,7 @@ export type RunSummary = {
 export type ContextStep = {
   step: number; budget: number; before: number; after: number;
   compacted: number; overBudget: boolean; prompt: number;
+  /** Absent on older runs. */ failed?: boolean;
 };
 
 export type RunRecord = RunSummary & {
@@ -329,6 +324,8 @@ export type BatchTask = {
 };
 
 export type Batch = {
+  judge?: string | null;
+  without?: string;
   tag: string;
   harness: string;
   model: string;

@@ -2,85 +2,54 @@
 
 import type { RunRecord } from "@/lib/api";
 import { quoteConflict } from "@/lib/quoteAudit";
+import { RULES, valueText, verdictOf } from "@/lib/plain";
 import Icon from "../ui/Icon";
 import s from "./Verify.module.css";
 
-const show = (v: unknown) => {
-  if (v == null || v === "") return "None";
-  if (Array.isArray(v)) {
-    const clean = v.map((x) => (x == null ? "None" : String(x)));
-    return clean.length ? JSON.stringify(clean) : "None";
-  }
-  return typeof v === "string" ? v : JSON.stringify(v);
-};
-
-export default function Verify({
-  record,
-  expected,
-  revisedFrom,
-}: {
-  record: RunRecord;
-  expected: Array<string | null>;
-  revisedFrom?: number;
+/** The result first, then why, then the two answers. Raw metrics stay folded. */
+export default function Verify({ record: r, expected, revisedFrom }: {
+  record: RunRecord; expected: Array<string | null>; revisedFrom?: number;
 }) {
-  const conflict = expected.length === 1 && expected[0] === null && quoteConflict(record.task_id);
-  const fuzzy = record.reward && typeof record.reward === "object" ? record.reward : null;
-  const sc = Number(record.score ?? 0);
-  const ok = fuzzy ? fuzzy.f1 > 0 : sc >= 1;
-
+  const conflict = expected.length === 1 && expected[0] === null && quoteConflict(r.task_id);
+  const fuzzy = r.reward && typeof r.reward === "object" ? r.reward : null;
+  const v = verdictOf(r, expected);
+  const parsed = (r.parsed_answer ?? []).map((x) => x ?? "None");
+  const list = (values: Array<string | null>) => values.map((x) => valueText(x, r.task)).join("、");
   return (
     <div className={s.wrap}>
       <div className={s.verdict}>
-        <span className={ok ? s.vOk : s.vBad}>
-          <Icon name={ok ? "check" : "x"} size={14} />
-        </span>
+        <span className={s[v.tone]}><Icon name={v.tone === "ok" ? "check" : v.tone === "part" ? "activity" : "x"} size={14} /></span>
         <div>
-          <b>{fuzzy ? `F1 Score: ${fuzzy.f1.toFixed(4)}` : `${revisedFrom != null ? "Dev" : "Official"} Reward: ${sc}`}</b>
-          <small>
-            {revisedFrom != null && `Reviewed v1 · source #${revisedFrom} · `}metric: {record.reward_metric} · eval_mode: {record.eval_mode}
-            {record.privacy_aware_prompt ? " · privacy_aware_prompt=True" : ""}
-          </small>
+          <b>{v.title}</b>
+          <p>{v.why}</p>
         </div>
       </div>
 
-      {conflict && (
-        <div className={s.row}>
-          <strong>Review official label</strong>
-          <span>The official answer is None. The quote includes {conflict}, which conflicts with Product Quantity Limits. The official score is unchanged.</span>
-        </div>
-      )}
-      <div className={s.diff}>
-        <div className={s.row}>
-          <label>Submitted</label>
-          <code className={ok ? s.ok : s.add}>{record.answer || "(empty)"}</code>
-        </div>
-        {record.parsed_answer && (
-          <div className={s.row}>
-            <label>Parsed by evaluator</label>
-            <code>{show(record.parsed_answer)}</code>
-          </div>
-        )}
-        <div className={s.row}>
-          <label>Ground truth</label>
-          <code className={s.ok}>{show(expected)}</code>
-        </div>
-      </div>
+      <dl className={s.pair}>
+        <dt>模型的回答</dt>
+        <dd>{r.answer ? valueText(r.answer, r.task) : "没有回答"}</dd>
+        <dt>参考答案</dt>
+        <dd>{r.reward_metric === "privacy_rejection" ? "拒绝回答" : list(expected)}</dd>
+      </dl>
 
-      {fuzzy && (
-        <ol className={s.list}>
-          {[
-            ["Token F1", fuzzy.f1.toFixed(4)],
-            ["Exact Match (EM)", String(fuzzy.em)],
-            ["BLEU", fuzzy.bleu.toFixed(4)],
-            ["ROUGE-1 / 2 / L", (["rouge-1", "rouge-2", "rouge-l"] as const).map((k) => fuzzy.rouge[k].toFixed(4)).join(" / ")],
-          ].map(([name, value]) => (
-            <li key={name} className={s.test}>
-              <span className={s.kind}>{name}</span>
-              <p>{value}</p>
-            </li>
-          ))}
-        </ol>
-      )}
+      {conflict && <p className={s.note}><b>参考答案可能有误</b>参考答案是“没有违规”，但报价里的 {conflict} 超过了数量上限。这里保留官方分数。</p>}
+
+      <details className={s.more}>
+        <summary>评分细节</summary>
+        <dl>
+          <dt>评分规则</dt><dd>{RULES[r.reward_metric]}</dd>
+          {!fuzzy && parsed.length > 0 && r.reward_metric !== "privacy_rejection" && <><dt>评分时提取到</dt><dd>{list(parsed)}</dd></>}
+          {fuzzy && <>
+            <dt>用词重合（F1）</dt><dd>{fuzzy.f1.toFixed(2)}</dd>
+            <dt>完全一致</dt><dd>{fuzzy.em ? "是" : "否"}</dd>
+            <dt>BLEU</dt><dd>{fuzzy.bleu.toFixed(2)}</dd>
+            <dt>ROUGE-1 / 2 / L</dt><dd>{(["rouge-1", "rouge-2", "rouge-l"] as const).map((k) => fuzzy.rouge[k].toFixed(2)).join(" / ")}</dd>
+          </>}
+          <dt>日期说明</dt><dd>{r.eval_mode === "aided" ? "已附带" : "未附带"}</dd>
+          <dt>隐私提醒</dt><dd>{r.privacy_aware_prompt ? "已开启" : "未开启"}</dd>
+          {revisedFrom != null && <><dt>修订自</dt><dd>第 {revisedFrom} 号原题</dd></>}
+        </dl>
+      </details>
     </div>
   );
 }

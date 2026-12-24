@@ -8,11 +8,11 @@ import s from "./Db.module.css";
 
 const PAGE = 50;
 const MODULE_LABEL: Record<string, string> = {
-  sales_cpq: "Sales Cloud & CPQ",
-  service_kb: "Service Cloud & Knowledge",
-  customers_org: "Accounts, Contacts & Territories",
-  comms_activity: "Transcripts, Emails & Activities",
-  other: "Other Objects",
+  sales_cpq: "销售与报价",
+  service_kb: "服务与知识库",
+  customers_org: "客户、联系人与区域",
+  comms_activity: "通话、邮件与活动",
+  other: "其他",
 };
 
 const cell = (v: unknown) => {
@@ -52,7 +52,7 @@ export default function Db({ orgType }: { orgType: OrgType }) {
   if (open) {
     return <TableView key={`${orgType}:${open}`} table={open} orgType={orgType} onBack={() => setOpen(null)} />;
   }
-  if (!apps) return <p className={s.quiet}>Loading {orgType.toUpperCase()} objects…</p>;
+  if (!apps) return <p className={s.quiet}>正在加载 {orgType.toUpperCase()} 数据…</p>;
 
   const needle = q.trim().toLowerCase();
   const rowOf = (table: string, rows: number) => (
@@ -67,15 +67,15 @@ export default function Db({ orgType }: { orgType: OrgType }) {
 
   return (
     <div className={s.wrap}>
-      <p className={s.quiet}>A local copy for browsing. The agent queries live Salesforce, so recent changes can differ.</p>
+      <p className={s.quiet}>这里是本地快照。Agent 查询的是线上 Salesforce，数据可能略有不同。</p>
       <label className={s.search}>
         <Icon name="search" size={14} />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find an object by name, e.g. Contact" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索对象，如 Contact" />
       </label>
       {needle ? (
         <section className={s.group}>
           {found.map((t) => rowOf(t, sizes.get(t) ?? 0))}
-          {!found.length && <p className={s.quiet}>No object has this name. To search records, open an object first. To search benchmark tasks, use the search box in the task list.</p>}
+          {!found.length && <p className={s.quiet}>没有这个对象。要搜索记录，请先打开一个对象。</p>}
         </section>
       ) : (
         apps.map((a) => {
@@ -86,7 +86,7 @@ export default function Db({ orgType }: { orgType: OrgType }) {
                 <Icon name="arrow" size={11} className={isOpen ? s.chevOpen : s.chev} />
                 <b>{MODULE_LABEL[a.app] ?? a.app}</b>
                 <small>
-                  {a.tables.length} objects · {num(a.tables.reduce((n, t) => n + t.rows, 0))} rows
+                  {a.tables.length} 个对象 · {num(a.tables.reduce((n, t) => n + t.rows, 0))} 行
                 </small>
               </button>
               {isOpen && <div className={s.tables}>{a.tables.map((t) => rowOf(t.table, t.rows))}</div>}
@@ -159,13 +159,13 @@ function TableView({
             close();
             onBack();
           }}
-          aria-label="Back"
+          aria-label="返回"
         >
           <Icon name="arrow" size={13} />
         </button>
         <code>{table.split(".")[1] ?? table}</code>
         <span className={s.grow} />
-        {page && <small>{num(page.total)} rows</small>}
+        {page && <small>{num(page.total)} 行</small>}
         <button
           className={s.action}
           onClick={() => {
@@ -176,7 +176,7 @@ function TableView({
             }
           }}
         >
-          {wide ? "Exit Fullscreen" : "Fullscreen"}
+          {wide ? "退出全屏" : "全屏"}
         </button>
       </div>
 
@@ -186,7 +186,7 @@ function TableView({
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Filter records by text or Salesforce ID (Enter)…"
+            placeholder="按文字或 ID 筛选，回车确认"
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 setOffset(0);
@@ -197,19 +197,19 @@ function TableView({
         </label>
         {page && page.total > PAGE && (
           <span className={s.pager}>
-            <button disabled={at === 0} onClick={() => setOffset(0)} aria-label="First">
+            <button disabled={at === 0} onClick={() => setOffset(0)} aria-label="第一页">
               «
             </button>
-            <button disabled={at === 0} onClick={() => setOffset(Math.max(0, at - PAGE))} aria-label="Prev">
+            <button disabled={at === 0} onClick={() => setOffset(Math.max(0, at - PAGE))} aria-label="上一页">
               ‹
             </button>
             <small>
               {num(at + 1)}–{num(Math.min(at + PAGE, page.total))}
             </small>
-            <button disabled={at + PAGE >= page.total} onClick={() => setOffset(at + PAGE)} aria-label="Next">
+            <button disabled={at + PAGE >= page.total} onClick={() => setOffset(at + PAGE)} aria-label="下一页">
               ›
             </button>
-            <button disabled={at + PAGE >= page.total} onClick={() => setOffset(Math.floor((page.total - 1) / PAGE) * PAGE)} aria-label="Last">
+            <button disabled={at + PAGE >= page.total} onClick={() => setOffset(Math.floor((page.total - 1) / PAGE) * PAGE)} aria-label="最后一页">
               »
             </button>
           </span>
@@ -218,10 +218,10 @@ function TableView({
 
       <details className={s.columns}>
         <summary>
-          Columns {cols.length} / {allCols.length} · Click any row to inspect full record
+          显示 {cols.length} / {allCols.length} 列 · 点击行查看完整记录
         </summary>
         <button className={s.action} onClick={() => hide([])}>
-          Show All
+          全部显示
         </button>
         {allCols.map((c, i) => (
           <label key={c}>
@@ -238,9 +238,9 @@ function TableView({
       {err ? (
         <p className={s.quiet}>{err}</p>
       ) : !page ? (
-        <p className={s.quiet}>Loading…</p>
+        <p className={s.quiet}>加载中…</p>
       ) : !page.rows.length ? (
-        <p className={s.quiet}>No matching records</p>
+        <p className={s.quiet}>没有匹配的记录</p>
       ) : (
         <div className={s.scroll}>
           <table className={s.grid}>
@@ -286,7 +286,7 @@ function TableView({
       <dialog
         ref={dialog}
         className={s.modal}
-        aria-label="Object Record Browser"
+        aria-label="记录浏览"
         onClose={() => {
           expand(false);
           inspect(null);
@@ -303,15 +303,15 @@ function TableView({
           <article className={s.record} key={focus}>
             <header>
               <b>
-                {table.split(".").pop()} · Row {at + focus + 1}
+                {table.split(".").pop()} · 第 {at + focus + 1} 行
               </b>
               <button disabled={focus === 0} onClick={() => inspect(focus - 1)}>
-                Prev
+                上一条
               </button>
               <button disabled={focus + 1 === (page?.rows.length ?? 0)} onClick={() => inspect(focus + 1)}>
-                Next
+                下一条
               </button>
-              <button onClick={() => (wide ? inspect(null) : close())}>Back</button>
+              <button onClick={() => (wide ? inspect(null) : close())}>返回</button>
             </header>
             <dl>
               {allCols.map((c) => (

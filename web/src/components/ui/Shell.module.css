@@ -1,26 +1,26 @@
 /* 页面框架：左侧栏、主区域、顶栏、侧栏里的列表。对话页和评测页共用 */
-.app { display: flex; height: 100vh; background: var(--surface); overflow: hidden; }
+.app { display: flex; height: 100vh; background: var(--bg); overflow: hidden; }
 /* ---------- sidebar ---------- */
-.sidebar { width: 264px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 18px 10px 12px; background: var(--surface); border-right: 1px solid var(--border); transition: width .2s, padding .2s; overflow: hidden; }
+.sidebar { width: 264px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 18px 10px 12px; background: var(--bg); border-right: 1px solid var(--border); transition: width .2s, padding .2s; overflow: hidden; }
 .sidebarClosed { width: 0; padding-left: 0; padding-right: 0; border-right: 0; }
 .me { position: relative; margin: -4px 0 12px; }
 .history { flex: 1; overflow-y: auto; border-top: 1px solid var(--border); padding-top: 14px; margin-top: 4px; }
-.historyTitle { font-family: var(--mono); font-size: 11.5px; color: var(--muted-2); padding: 0 12px 8px; }
+.historyTitle { font-size: 12px; color: var(--muted-2); padding: 0 12px 8px; }
 .historyEmpty { font-size: 14px; color: var(--muted-2); padding: 6px 12px; }
 .historyItem { height: 38px; border-radius: 10px; padding: 0 6px 0 12px; display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink); cursor: pointer; }
 .historyItem span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .historyItem button { opacity: 0; border: 0; background: transparent; color: var(--muted); display: grid; padding: 6px; border-radius: 8px; }
-.historyItem:hover { background: rgba(34, 35, 38, .045); }
+.historyItem:hover { background: var(--hover); }
 .historyItem:hover button { opacity: 1; }
 .historyItem button:hover { color: var(--danger); }
-.historyActive, .historyActive:hover { background: #fff; box-shadow: 0 1px 2px rgba(34, 35, 38, .08), 0 0 0 1px var(--border); font-weight: 600; }
+.historyActive { font-weight: 600; }
 .account { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px; border: 0; background: transparent; border-radius: 12px; text-align: left; white-space: nowrap; }
 .accountText { flex: 1; min-width: 0; }
 .accountText b { display: block; font-size: 14px; }
 .accountText small { display: block; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 /* ---------- main ---------- */
-.main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #fff; }
-.header { min-height: 56px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 9px 20px; border-bottom: 1px solid var(--border); background: rgba(255, 255, 255, .86); backdrop-filter: saturate(180%) blur(16px); }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); }
+.header { min-height: 56px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 9px 20px; border-bottom: 1px solid var(--border); background: var(--panel); backdrop-filter: saturate(180%) blur(16px); }
 .iconBtn { width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); display: grid; place-items: center; font-size: 22px; line-height: 1; flex: none; }
 .iconBtn:hover { background: var(--surface); color: var(--ink); }
 @media (max-width: 900px) {
@@ -30,16 +30,18 @@
 .grow { flex: 1; }
 .main { position: relative; }
 .historyIcon { color: var(--muted); flex: none; }
+.historyBusy { flex: none; width: 14px; height: 14px; border: 2px solid var(--border-strong); border-top-color: var(--ink); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .iconBtn:disabled { opacity: .4; }
 .historyTitle { display: flex; align-items: center; justify-content: space-between; }
 .historyTitle button { border: 0; background: none; padding: 2px 6px; border-radius: 6px; font-family: var(--font); font-size: 12px; color: var(--muted); }
-.historyTitle button:hover { background: rgba(34, 35, 38, .05); color: var(--ink); }
+.historyTitle button:hover { background: var(--hover); color: var(--ink); }
 .historyItem > span { margin-left: 4px; }
 /* ---------- 导航 ---------- */
 .envNav { display: flex; flex-direction: column; margin: 4px 0 6px; }
 .envNav .historyTitle { padding-bottom: 6px; }
 .envNav button, .envNav a { height: 36px; border: 0; background: transparent; border-radius: 10px; padding: 0 12px; display: flex; align-items: center; gap: 12px; font-size: 14px; font-weight: 500; color: var(--ink); white-space: nowrap; text-decoration: none !important; transition: background .12s; }
-.envNav button:hover:not(:disabled), .envNav a:hover { background: rgba(34, 35, 38, .045); }
+.envNav button:hover:not(:disabled), .envNav a:hover { background: var(--hover); }
 .envNav button:disabled { cursor: default; }
 .envNav svg { color: var(--muted); flex: none; }
 .envNav small { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--muted-2); }
@@ -62,13 +64,13 @@
 .envNav button::before, .historyItem::before { content: ""; position: absolute; left: 3px; top: 50%; width: 2.5px; height: 16px; border-radius: 2px; background: var(--ink);
   transform: translateY(-50%) scaleY(0); transition: transform var(--dur-slow) var(--ease-out); }
 .envNav button:hover:not(:disabled)::before, .envOn::before, .historyActive::before { transform: translateY(-50%) scaleY(1); }
-.envOn { background: #fff !important; box-shadow: 0 1px 2px rgba(34, 35, 38, .08), 0 0 0 1px var(--border); font-weight: 600 !important; }
+.envOn { font-weight: 600 !important; }
 .envNav button svg, .historyIcon { transition: transform var(--dur-slow) var(--ease-out); }
 .envNav button:hover svg { transform: translateX(2px); }
 .iconBtn { transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur-slow) var(--ease-out); }
 .iconBtn:active:not(:disabled) { transform: scale(.92); }
-.historyItem button[data-armed] { opacity: 1; color: #fff; background: var(--danger); font-size: 12px; font-weight: 600; padding: 4px 8px; }
-.historyItem button[data-armed]:hover { color: #fff; background: var(--danger); }
+.historyItem button[data-armed] { opacity: 1; color: var(--on-ink); background: var(--danger); font-size: 12px; font-weight: 600; padding: 4px 8px; }
+.historyItem button[data-armed]:hover { color: var(--on-ink); background: var(--danger); }
 /* 侧栏多选删除 */
 .historyTitle { display: flex; align-items: center; }
 .bulkBar { display: flex; align-items: center; gap: 6px; padding: 8px 4px 0; border-top: 1px solid var(--border); }
@@ -76,14 +78,14 @@
 .bulkBar button:hover:not(:disabled) { background: var(--surface-2); }
 .bulkDel { color: var(--danger) !important; }
 .bulkDel:disabled { color: var(--muted-2) !important; }
-.bulkArmed, .bulkArmed:hover { background: var(--danger) !important; color: #fff !important; font-weight: 600; }
+.bulkArmed, .bulkArmed:hover { background: var(--danger) !important; color: var(--on-ink) !important; font-weight: 600; }
 .main{min-width:0}
 .header{overflow:visible}
 @media(max-width:700px){.header{padding:8px;gap:4px}.header>*{min-width:0;flex-shrink:1}.header .iconBtn{flex:none}.sidebar:not(.sidebarClosed){box-shadow:var(--shadow-lg)}}
 @media(min-width:901px){
  .app{padding:8px 8px 8px 0}
  .sidebar{border:0}
- .main{border-radius:15px;overflow:hidden;box-shadow:0 0 0 1px var(--border),var(--shadow-sm)}
+ .main{border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--border),var(--shadow-sm)}
  .appCollapsed .main{margin-left:8px}
  .sideToggle{top:18px}
 }
@@ -94,7 +96,7 @@
 .envNav a { position: relative; }
 .envNav a > svg { position: relative; }
 .envNav .envOn { background: transparent !important; box-shadow: none; }
-.navPill { position: absolute; inset: 0; z-index: -1; border-radius: 10px; background: #fff; box-shadow: 0 1px 2px rgba(34, 35, 38, .08), 0 0 0 1px var(--border); }
+.navPill { position: absolute; inset: 0; z-index: -1; border-radius: 6px; background: var(--surface-2); }
 .envNav { position: relative; z-index: 0; }
 .historyActive, .historyActive:hover { background: transparent; box-shadow: none; }
 .historyItem { z-index: 0; border: 0; width: 100%; }
@@ -102,3 +104,4 @@
 .historyItem .historyOpen:hover { color: inherit; }
 .historyItem .historyDel:focus-visible { opacity: 1; }
 .historyItem > input { accent-color: var(--accent); }
+

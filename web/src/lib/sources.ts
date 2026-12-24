@@ -7,28 +7,28 @@ export type Source = { id: string; call: LiveCall; info: Lineage; label: string;
 
 const KIND: Record<string, [label: string, icon: IconName]> = {
   query_crm_soql: ["SOQL", "database"],
-  issue_soql_query: ["Query", "database"],
+  issue_soql_query: ["查询", "database"],
   search_crm_sosl: ["SOSL", "search"],
-  issue_sosl_query: ["Search", "search"],
-  search_products: ["Products", "search"],
-  search_knowledge_articles: ["Knowledge", "book"],
+  issue_sosl_query: ["搜索", "search"],
+  search_products: ["产品", "search"],
+  search_knowledge_articles: ["知识库", "book"],
   analyze_datasets: ["DuckDB", "bolt"],
-  execute_sql: ["SQL analysis", "bolt"],
-  compute: ["Calculate", "bolt"],
-  chart: ["Chart", "chart"],
-  read_result: ["Read rows", "table"],
-  inspect_result: ["Check fields", "table"],
+  execute_sql: ["SQL 分析", "bolt"],
+  compute: ["计算", "bolt"],
+  chart: ["图表", "chart"],
+  read_result: ["读取数据", "table"],
+  inspect_result: ["检查字段", "table"],
 };
 
 function titleOf({ tool, args }: LiveCall): string {
   const query = typeof args.query === "string" ? args.query : "";
   if (tool === "query_crm_soql" || tool === "issue_soql_query") return /\bFROM\s+(\w+)/i.exec(query)?.[1] ?? "Salesforce";
   if (tool === "search_crm_sosl" || tool === "issue_sosl_query") return /\bRETURNING\s+(\w+)/i.exec(query)?.[1] ?? "Salesforce";
-  if (tool === "analyze_datasets" || tool === "execute_sql") return String(args.dataset ?? "SQL analysis");
-  if (tool === "chart") return String(args.title ?? "Chart");
+  if (tool === "analyze_datasets" || tool === "execute_sql") return String(args.dataset ?? "SQL 分析");
+  if (tool === "chart") return String(args.title ?? "图表");
   if (tool === "compute") {
     const named = [args.metrics, args.derive].flatMap((x) => (Array.isArray(x) ? x.map((m) => String(m.name)) : []));
-    return named.join(", ") || "Sort and filter";
+    return named.join(", ") || "排序与筛选";
   }
   return query || String(args.source ?? tool.replaceAll("_", " "));
 }

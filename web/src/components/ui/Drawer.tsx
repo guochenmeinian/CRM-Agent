@@ -24,7 +24,7 @@ export default function Drawer({ title, sub, head, onClose, children }: {
             <h2>{title}</h2>
             {sub && <small>{sub}</small>}
           </div>
-          <button className={s.close} aria-label="Close" onClick={onClose}><Icon name="x" size={16} /></button>
+          <button className={s.close} aria-label="关闭" onClick={onClose}><Icon name="x" size={16} /></button>
         </header>
         <div className={s.body}>{children}</div>
       </motion.section>
@@ -54,7 +54,7 @@ export function Pre({ text, max = 1600 }: { text: string; max?: number }) {
   return (
     <>
       <pre className={s.pre}>{all || !long ? text : text.slice(0, max) + "\n…"}</pre>
-      {long && <button className={s.more} onClick={() => setAll(v => !v)}>{all ? "Show less" : `Show all (${text.length.toLocaleString()} chars)`}</button>}
+      {long && <button className={s.more} onClick={() => setAll(v => !v)}>{all ? "收起" : `展开全部（${text.length.toLocaleString()} 字符）`}</button>}
     </>
   );
 }

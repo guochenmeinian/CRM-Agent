@@ -10,7 +10,8 @@ import type { useSession } from "./useSession";
 import s from "./Chat.module.css";
 
 /** Questions and answers of a session, followed by the run in progress. */
-export default function Thread({ session, list, onSources, onScore, onRetry }: {
+export default function Thread({ session, list, questionZh, onSources, onScore, onRetry }: {
+  questionZh?: string;
   session: ReturnType<typeof useSession>;
   /** The scrolling element. It follows the run unless the user scrolled up. */
   list: RefObject<HTMLElement | null>;
@@ -36,7 +37,7 @@ export default function Thread({ session, list, onSources, onScore, onRetry }: {
     <>
       {turns.map((t, i) => (
         <div key={t.run_id}>
-          <Question text={t.query} still={t.run_id === justRan} />
+          <Question text={questionZh ?? t.query} still={t.run_id === justRan} />
           <Turn
             r={t} live={null}
             last={i === turns.length - 1 && !live}
@@ -51,7 +52,7 @@ export default function Thread({ session, list, onSources, onScore, onRetry }: {
       ))}
       {live && (
         <div>
-          <Question text={live.query} />
+          <Question text={questionZh ?? live.query} />
           <Turn key="live" r={null} live={live} seen={seen} onTests={() => undefined} onLog={() => undefined} />
         </div>
       )}

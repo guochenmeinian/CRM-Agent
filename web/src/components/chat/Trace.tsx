@@ -34,14 +34,14 @@ export default function Trace({
   const cur = steps[steps.length - 1];
   if (!calls.length) return null;
   const label = done
-    ? `Ran ${calls.length} ${calls.length === 1 ? "step" : "steps"} in Salesforce and on the results`
+    ? `查了 ${calls.length} 次数据，看看每一步做了什么`
     : !cur
-      ? "Connecting to Salesforce…"
+      ? "连接 Salesforce…"
       : cur.calls.some((c) => c.pending)
-        ? "Running a step…"
+        ? "正在执行…"
         : !cur.done
-          ? "Choosing the next step…"
-          : "Reading the result…";
+          ? "正在想下一步…"
+          : "正在读取结果…";
   return (
     <section className={`${s.trace} ${open ? s.open : ""}`}>
       <button className={s.bar} onClick={() => setOpen((v) => !v)} aria-expanded={open}>

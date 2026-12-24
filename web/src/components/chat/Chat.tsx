@@ -6,7 +6,6 @@ import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { getObs, listRecent, ORG_TYPES, type OrgType, type RunRecord, type RunSummary } from "@/lib/api";
 import { sourcesOf } from "@/lib/sources";
-import Constellation from "../ui/Constellation";
 import { harnessLabel } from "../ui/HarnessPicker";
 import History, { threadsOf } from "../ui/History";
 import Icon from "../ui/Icon";
@@ -24,9 +23,9 @@ import sh from "../ui/Shell.module.css";
 import s from "./Chat.module.css";
 
 const IDEAS = [
-  ["Service cases", "Chart high-priority Cases by Status as bars, sorted by count. Show the total."],
-  ["Call transcripts", "Find one Lead with a VoiceCallTranscript__c record and summarize the customer's budget and timeline."],
-  ["Quotes", "List the top 3 Needs Review Quotes ordered by total QuoteLineItem amount."],
+  ["服务工单", "按状态统计高优先级工单，画成柱状图，并给出总数。"],
+  ["通话记录", "找一条有通话记录的线索，总结客户的预算和时间安排。"],
+  ["报价单", "列出待审核报价单中明细总额最高的 3 张。"],
 ] as const;
 
 export default function Chat() {
@@ -54,7 +53,13 @@ export default function Chat() {
   const last = turns.at(-1);
   const org = first?.org_type ?? session.job?.org ?? orgChoice;
   const running = session.jobs.filter(j => j.chat);
-  const activeIds = new Set(running.map(j => j.key));
+  const busy = new Map(running.map((j) => [j.key, j.stopping ? "停止中" : j.replaying ? "同步中" : "运行中"]));
+  const saved = threadsOf(recent, true);
+  // A new conversation is not saved until its first answer, so it is listed from its job.
+  const chats = [
+    ...running.filter((j) => !saved.some((r) => (r.thread || r.run_id) === j.key)).map((j) => ({ run_id: j.key, thread: j.key, query: j.live.query })).reverse(),
+    ...saved,
+  ];
   useEffect(refresh, [refresh,session.revision]);
   useEffect(() => { setInput(session.failedQuery); }, [runParam, session.failedQuery]);
 
@@ -116,21 +121,10 @@ export default function Chat() {
     <div className={`${sh.app} ${sidebarOpen ? "" : sh.appCollapsed}`}>
       <Sidebar open={sidebarOpen} onToggle={() => setSidebarOpen((v) => !v)} page="chat">
         <div className={sh.history}>
-          {running.length > 0 && <section aria-label="Running conversations">
-            <div className={sh.historyTitle}>In progress · {running.length}</div>
-            {running.map(j => (
-              <div key={j.key} className={sh.historyItem + (runParam === j.key ? " " + sh.historyActive : "")}>
-                <i className={s.orb} />
-                <button className={sh.historyOpen} aria-current={runParam === j.key || undefined}
-                  title={j.live.query} onClick={() => go(j.key)}>{j.live.query}</button>
-                <small>{j.stopping ? "Stopping" : j.replaying ? "Syncing" : "Live"}</small>
-              </div>
-            ))}
-          </section>}
           <History
-            title="Conversations" empty={running.length ? "" : "No conversations yet"} icon="chat"
-            items={threadsOf(recent, true).filter(r => !activeIds.has(r.thread || r.run_id))}
-            active={first && (first.thread || first.run_id)}
+            title="对话记录" empty="暂无对话" icon="chat"
+            items={chats} busy={busy}
+            active={first ? first.thread || first.run_id : runParam}
             label={(r) => r.query}
             onOpen={go}
             onDeleted={(ids) => {
@@ -138,26 +132,26 @@ export default function Chat() {
               refresh();
             }}
             onError={(e) => setErr(errMsg(e))}
-            add={<button onClick={newChat} title="New chat (⌘K)" aria-label="New chat"><Icon name="plus" size={14} /></button>}
+            add={<button onClick={newChat} title="新对话 (⌘K)" aria-label="新对话"><Icon name="plus" size={14} /></button>}
           />
         </div>
       </Sidebar>
 
       <section className={sh.main}>
         <header className={sh.header}>
-          {live && <span className={s.agentTag} role="status">{session.job?.replaying ? "Syncing missed events…" : live.runId ? "Live" : "Connecting…"}</span>}
-          {first && <span className={s.agentTag}>{first.org_type.toUpperCase()} data · {harnessLabel(first.harness)}</span>}
+          {live && <span className={s.agentTag} role="status">{session.job?.replaying ? "同步中…" : live.runId ? "运行中" : "连接中…"}</span>}
+          {first && <span className={s.agentTag}>{first.org_type.toUpperCase()} 数据 · {harnessLabel(first.harness)}</span>}
           {!first && !live && (
-            <Segmented label="Salesforce org" value={orgChoice} onChange={setOrg} options={ORG_TYPES.map((o) => [o, `${o.toUpperCase()} data`] as const)} />
+            <Segmented label="数据范围" value={orgChoice} onChange={setOrg} options={ORG_TYPES.map((o) => [o, `${o.toUpperCase()} 数据`] as const)} />
           )}
           <span className={sh.grow} />
-          <button className={`${sh.iconBtn} ${panelOpen ? sh.iconOn : ""}`} onClick={() => setPanelOpen((v) => !v)} aria-label="Sources and data" title="Sources and data">
+          <button className={`${sh.iconBtn} ${panelOpen ? sh.iconOn : ""}`} onClick={() => setPanelOpen((v) => !v)} aria-label="来源与数据" title="来源与数据">
             <Icon name="layers" size={16} />
           </button>
         </header>
         <AnimatePresence>
           {err && (
-            <motion.button className={s.toast} initial={{ opacity: 0, y: -20, x: "-50%" }} animate={{ opacity: 1, y: 0, x: "-50%" }} exit={{ opacity: 0, y: -20, x: "-50%" }} onClick={() => setErr("")} title="Dismiss">
+            <motion.button className={s.toast} initial={{ opacity: 0, y: -20, x: "-50%" }} animate={{ opacity: 1, y: 0, x: "-50%" }} exit={{ opacity: 0, y: -20, x: "-50%" }} onClick={() => setErr("")} title="关闭">
               <Icon name="alert" size={14} />
               {err}
             </motion.button>
@@ -167,11 +161,10 @@ export default function Chat() {
         <main className={`${s.thread} ${hasTurn ? "" : s.threadEmpty}`} ref={listRef}>
           {!hasTurn && !runParam && (
             <>
-              <Constellation className={s.sky} />
               <motion.div className={s.hero} initial="hidden" animate="shown" variants={{ shown: { transition: { staggerChildren: 0.07 } } }}>
                 <motion.div className={s.welcome} variants={rise}>
-                  <h1>Ask your Salesforce data</h1>
-                  <p>Customers, cases, orders, quotes and company policies. Each answer shows the queries and rows it was built from.</p>
+                  <h1>问问你的 CRM 数据</h1>
+                  <p>客户、工单、订单、报价和公司政策都能查。每个回答都附上查询语句和原始数据。</p>
                 </motion.div>
                 <div className={s.ideas}>
                   {IDEAS.map(([name, text]) => (
@@ -182,7 +175,7 @@ export default function Chat() {
                     </motion.button>
                   ))}
                 </div>
-                <motion.div variants={rise}><Link className={s.explore} href="/eval">See how well it does on 8,560 benchmark tasks →</Link></motion.div>
+                <motion.div variants={rise}><Link className={s.explore} href="/eval">查看评测表现 →</Link></motion.div>
               </motion.div>
             </>
           )}
@@ -191,7 +184,7 @@ export default function Chat() {
 
         <Composer
           value={input} onChange={setInput} ready={!live} canSend={!!input.trim() && (!runParam || !!first || !!session.failedQuery)}
-          running={!!live} stopping={session.stopping} placeholder={first ? "Ask a follow-up…" : `Ask about ${org.toUpperCase()} data…`}
+          running={!!live} stopping={session.stopping} placeholder={first ? "继续追问…" : `询问 ${org.toUpperCase()} 数据…`}
           models={models} model={model} onModel={choose} onSend={() => void send()} onStop={session.stop}
         />
       </section>
@@ -202,16 +195,16 @@ export default function Chat() {
           trace={project && last?.trace_id ? `${project}/traces/${last.trace_id}` : null}
           tabs={[
             {
-              id: "sources", label: "Sources",
+              id: "sources", label: "来源",
               body: (
                 <Sources
                   sources={sources} focus={focus} onFocus={setFocus} live={!!live}
-                  empty={!shownRun ? "Ask a question to see which queries and calculations its answer is built from."
-                    : records ? "This answer did not read any data." : "This conversation used an agent that does not record its sources. Open the full log to see its queries."}
+                  empty={!shownRun ? "提问后，这里会显示回答用到的查询和计算。"
+                    : records ? "这个回答没有读取数据。" : "这个 Agent 不记录来源，可在“模型看到的全部内容”里查看查询。"}
                 />
               ),
             },
-            { id: "data", label: "Browse data", body: <Db orgType={org} /> },
+            { id: "data", label: "数据", body: <Db orgType={org} /> },
           ]}
         />
       )}

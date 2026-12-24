@@ -1,19 +1,18 @@
-/* 结果核对：无边框。先一句结论，没对的逐项摊开，对的收成一行 */
-.wrap { display: flex; flex-direction: column; gap: 14px; }
-.verdict { display: flex; align-items: center; gap: 10px; }
-.verdict > span { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; flex: none; }
-.vOk { background: var(--success-soft); color: var(--success); }
-.vBad { background: var(--danger-soft); color: var(--danger); }
-.verdict b { display: block; font-size: 15px; font-weight: 700; }
-.verdict small { display: block; font-size: 12px; color: var(--muted-2); }
-.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
-.test { display: flex; align-items: flex-start; gap: 8px; }
-.test p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink); min-width: 0; word-break: break-word; }
-.kind { flex: none; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: var(--surface); color: var(--muted); margin-top: 1px; }
-.diff { display: flex; flex-direction: column; gap: 12px; }
-.row { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
-.row label { color: var(--muted-2); font-size: 12px; }
-.row b { font-family: var(--mono); }
-.row > code { font-size: 12px; word-break: break-word; padding: 1px 6px; border-radius: 5px; align-self: flex-start; }
-.add { background: var(--danger-soft); color: var(--danger); }
+.wrap { display: flex; flex-direction: column; gap: 20px; }
+.verdict { display: flex; align-items: flex-start; gap: 12px; }
+.verdict > span { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; }
 .ok { background: var(--success-soft); color: var(--success); }
+.part { background: var(--surface-2); color: var(--ink); }
+.bad { background: var(--danger-soft); color: var(--danger); }
+.verdict b { font-size: 17px; font-weight: 500; line-height: 30px; }
+.verdict p { margin: 2px 0 0; font-size: 14px; line-height: 1.7; color: var(--muted); overflow-wrap: anywhere; }
+.pair { margin: 0; border-top: 1px solid var(--border); }
+.pair dt { padding-top: 14px; font-size: 13px; color: var(--muted-2); }
+.pair dd { margin: 0; padding: 4px 0 14px; border-bottom: 1px solid var(--border); font-size: 15px; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; }
+.note { margin: 0; font-size: 13.5px; line-height: 1.7; color: var(--muted); }
+.note b { display: block; font-weight: 500; color: var(--warning); }
+.more summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.more summary:hover { color: var(--ink); }
+.more dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 12px 0 0; font-size: 13px; line-height: 1.6; }
+.more dt { color: var(--muted-2); }
+.more dd { margin: 0; overflow-wrap: anywhere; }

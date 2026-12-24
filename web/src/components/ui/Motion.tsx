@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useId, type ReactNode } from "react";
-import { animate, motion, MotionConfig, useReducedMotion } from "motion/react";
+import { useId, type ReactNode } from "react";
+import { motion, MotionConfig } from "motion/react";
 import s from "./Motion.module.css";
 
 /* Shared motion: one spring for things that move, one for things that pop in. */
@@ -39,29 +39,4 @@ export function Switch({ on, onChange, children, title, disabled }: {
       {children}
     </button>
   );
-}
-
-/** A number that counts up from its previous value. */
-export function Count({ value, format }: { value: number; format: (v: number) => string }) {
-  const el = useRef<HTMLSpanElement>(null);
-  const from = useRef(0);
-  const still = useReducedMotion();
-  const print = useRef(format);
-  print.current = format;
-  useEffect(() => {
-    if (still) {
-      if (el.current) el.current.textContent = print.current(value);
-      return;
-    }
-    const run = animate(from.current, value, {
-      duration: 0.9,
-      ease: [0.16, 1, 0.3, 1],
-      onUpdate: (v) => {
-        from.current = v;
-        if (el.current) el.current.textContent = print.current(v);
-      },
-    });
-    return () => run.stop();
-  }, [value, still]);
-  return <span ref={el}>{format(value)}</span>;
 }

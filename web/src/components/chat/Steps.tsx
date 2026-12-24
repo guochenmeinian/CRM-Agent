@@ -3,28 +3,12 @@
 import { useState } from "react";
 import type { Call, RunEvent, RunRecord } from "@/lib/api";
 import { tableOf } from "@/lib/sources";
+import { actionOf, outcomeOf } from "@/lib/plain";
 import { fmtMs } from "@/lib/tools";
 import Icon from "../ui/Icon";
 import styles from "./Steps.module.css";
 
 export type LiveCall = Pick<Call, "seq" | "tool" | "args" | "ok" | "ms" | "result" | "lineage"> & { pending?: boolean };
-
-const TOOL_LABEL: Record<string, string> = {
-  query_crm_soql: "Salesforce SOQL Query",
-  issue_soql_query: "Salesforce SOQL Query",
-  search_crm_sosl: "Salesforce SOSL Search",
-  issue_sosl_query: "Salesforce SOSL Search",
-  search_knowledge_articles: "Search Knowledge (SOSL)",
-  search_products: "Search Products",
-  analyze_datasets: "DuckDB Dataset Analysis",
-  execute_sql: "SQL Analysis",
-  compute: "Calculate",
-  chart: "Draw Chart",
-  read_result: "Read Rows",
-  inspect_result: "Check Fields",
-  SOQL: "Salesforce SOQL Query",
-  SOSL: "Salesforce SOSL Search",
-};
 
 export const prose = (t: string) => {
   const thought = /<thought>([\s\S]*?)(?:<\/thought>|$)/i.exec(t);
@@ -113,39 +97,44 @@ function Output({ c }: { c: LiveCall }) {
             <tbody>{table.rows.slice(0, 3).map((r, i) => <tr key={i}>{columns.map((k, j) => <td key={k}>{r[j]}</td>)}</tr>)}</tbody>
           </table>
         </div>
-        <button onClick={() => setOpen(true)}>{table.total > 3 ? `${table.total.toLocaleString()} rows · ` : ""}Show raw result</button>
+        <button onClick={() => setOpen(true)}>{table.total > 3 ? `${table.total.toLocaleString()} 行 · ` : ""}查看原始结果</button>
       </div>
     );
   }
-  const text = (c.result || "(no output)").replace(/\n+$/, "");
+  const text = (c.result || "（无输出）").replace(/\n+$/, "");
   const lines = text.split("\n");
-  const long = !!table || lines.length > LINES || text.length > 600;
+  const long = !!table?.rows.length || lines.length > LINES || text.length > 600;
   const head = lines.slice(0, LINES).join("\n").slice(0, 600);
   return (
     <div className={`${styles.out} ${c.ok ? "" : styles.outBad}`}>
       <pre>{long && !open ? `${head}…` : text}</pre>
-      {long && <button onClick={() => setOpen((v) => !v)}>{open ? "Show less" : "Show all"}</button>}
+      {long && <button onClick={() => setOpen((v) => !v)}>{open ? "收起" : "展开全部"}</button>}
     </div>
   );
 }
 
+/** What the call did and what came back. The query and the raw result open on demand. */
 function Exec({ c, said }: { c: LiveCall; said: string }) {
+  const [open, setOpen] = useState(false);
   const bad = !c.pending && !c.ok;
-  const title = TOOL_LABEL[c.tool] ?? c.tool?.replaceAll("_", " ") ?? "Salesforce Query";
+  const found = c.pending ? "" : outcomeOf(c);
   return (
     <li className={styles.step}>
       <span className={`${styles.dot} ${c.pending ? styles.dotLive : bad ? styles.dotBad : ""}`}>
-        {c.pending ? <i className={styles.ring} /> : <Icon name={bad ? "alert" : c.tool === "SOSL" || /sosl|search/.test(c.tool) ? "search" : "code"} size={11} />}
+        {c.pending ? <i className={styles.ring} /> : <Icon name={bad ? "alert" : /sosl|search/i.test(c.tool) ? "search" : c.tool === "load_skill" ? "book" : c.tool === "analyze_datasets" ? "bolt" : "database"} size={11} />}
       </span>
       <div className={styles.body}>
-        <div className={styles.codeHead}>
-          <b>{title}</b>
-          {bad && <span>Tool Error</span>}
-          {!c.pending && <small>{fmtMs(c.ms)}</small>}
-        </div>
         {said && <p className={styles.said}>{said}</p>}
-        <pre className={styles.code}>{formatArgs(c)}</pre>
-        <Output c={c} />
+        <button className={styles.codeHead} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          <b>{actionOf(c)}</b>
+          {found && <span className={bad ? styles.failed : ""}>{found}</span>}
+          <Icon name="arrow" size={11} className={styles.chev} />
+          {!c.pending && <small>{fmtMs(c.ms)}</small>}
+        </button>
+        {open && <>
+          <pre className={styles.code}>{formatArgs(c)}</pre>
+          <Output c={c} />
+        </>}
       </div>
     </li>
   );
@@ -186,7 +175,7 @@ export default function Steps({ steps, live }: { steps: CodeStep[]; live: boolea
             <i className={styles.ring} />
           </span>
           <div className={styles.body}>
-            <span className={styles.wait}>{steps.length ? "Evaluating response…" : "Connecting to Salesforce Org…"}</span>
+            <span className={styles.wait}>{steps.length ? "评分中…" : "连接 Salesforce…"}</span>
           </div>
         </li>
       )}

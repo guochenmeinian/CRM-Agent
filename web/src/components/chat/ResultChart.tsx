@@ -44,7 +44,7 @@ export default function ResultChart({ call, onSource }: { call: Call; onSource?:
         {id && onSource && (
           <button onClick={() => onSource(id)}>
             <Icon name="layers" size={13} />
-            Where is this from?
+            查看来源
           </button>
         )}
       </figcaption>
@@ -67,7 +67,7 @@ export default function ResultChart({ call, onSource }: { call: Call; onSource?:
                 <rect x={i * step} width={step} height={212} fill="transparent" />
                 {c.kind === "bar" ? (
                   <motion.rect
-                    x={x(i) - 24} width={48} rx={3} fill={value < 0 ? "#db7950" : "var(--accent)"}
+                    x={x(i) - 24} width={48} rx={3} fill={value < 0 ? "var(--danger)" : "var(--accent)"}
                     initial={{ height: 0, y: y(0) }} animate={{ height, y: Math.min(y(0), y(value)) }} transition={{ duration: 0.8, delay, ease }}
                   />
                 ) : (
@@ -81,7 +81,7 @@ export default function ResultChart({ call, onSource }: { call: Call; onSource?:
         </svg>
       </div>
       <details>
-        <summary>Show data · {points.length} rows</summary>
+        <summary>查看数据 · {points.length} 行</summary>
         <table><tbody>
           {points.map((p) => <tr key={p.label}><th scope="row">{p.label}</th><td>{p.value} {unit}</td></tr>)}
         </tbody></table>

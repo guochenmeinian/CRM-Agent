@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { listModels, type ModelOption } from "@/lib/api";
 import styles from "./ModelPicker.module.css";
 
-const KEY = "crmarena.model";
+
 
 export function useModelChoice() {
   const [models, setModels] = useState<ModelOption[]>([]);
@@ -13,15 +13,13 @@ export function useModelChoice() {
     listModels()
       .then((list) => {
         setModels(list);
-        const saved = typeof window !== "undefined" ? window.localStorage.getItem(KEY) : null;
         const def = list.find((m) => m.default)?.id ?? list[0]?.id ?? "";
-        setModel(list.some((m) => m.id === saved) ? saved! : def);
+        setModel(def);
       })
       .catch(() => {});
   }, []);
   const choose = (id: string) => {
     setModel(id);
-    window.localStorage.setItem(KEY, id);
   };
   return { models, model, choose };
 }
@@ -38,7 +36,7 @@ export default function ModelPicker({
   onChange,
   disabled,
   up = false,
-  head = "Model",
+  head = "模型",
 }: {
   models: ModelOption[];
   value: string;
@@ -101,7 +99,7 @@ export default function ModelPicker({
             >
               <span className={styles.name}>
                 {m.label}
-                {m.default && <em>default</em>}
+                {m.default && <em>默认</em>}
               </span>
               <small>{m.vendor || m.provider}</small>
               {m.id === current.id && check}

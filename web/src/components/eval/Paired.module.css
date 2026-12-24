@@ -1,0 +1,6 @@
+.panel {font-size:13px;line-height:1.7;font-variant-numeric:tabular-nums}
+.panel summary{cursor:pointer;list-style:none;padding:10px 0}
+.panel summary span{color:var(--muted);font-size:12px;margin-left:20px}
+.panel summary span:after{content:" ＋"}.panel[open] summary span:after{content:" －"}
+.panel div{padding:7px 0;border-top:1px solid var(--border);color:var(--muted)}
+.panel div span{float:right;color:var(--ink)}

@@ -22,12 +22,12 @@ export default function Composer({ value, onChange, ready, canSend, placeholder,
     <footer className={s.composer}>
       <div className={`${s.inputBox} ${tall ? s.inputTall : ""} ${running ? s.inputBusy : ""}`}>
         <div className={s.field}>
-          <textarea value={value} onChange={e => onChange(e.target.value)} onKeyDown={onKey} readOnly={!ready} aria-label="Message"
+          <textarea value={value} onChange={e => onChange(e.target.value)} onKeyDown={onKey} readOnly={!ready} aria-label="输入问题"
             rows={Math.min(5, Math.max(1, Math.ceil(value.length / 48), value.split("\n").length))}
             placeholder={placeholder} />
         </div>
         <ModelPicker models={models} value={model} onChange={onModel} disabled={running} up />
-        <motion.button className={`${s.sendBtn} ${running ? s.stopBtn : ""}`} aria-label={running ? "Stop" : "Send"} whileTap={{ scale: 0.86 }}
+        <motion.button className={`${s.sendBtn} ${running ? s.stopBtn : ""}`} aria-label={running ? "停止" : "发送"} whileTap={{ scale: 0.86 }}
           disabled={running ? stopping : !canSend} onClick={running ? onStop : onSend}>
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.span key={String(running)} initial={{ scale: 0, rotate: -60 }} animate={{ scale: 1, rotate: 0 }} exit={{ scale: 0, rotate: 60 }}>
@@ -36,7 +36,7 @@ export default function Composer({ value, onChange, ready, canSend, placeholder,
           </AnimatePresence>
         </motion.button>
       </div>
-      <p className={s.footnote}>{stopping ? "Stopping. The steps so far are kept." : running ? "Working. Switch chats or open Evaluation without stopping this run." : "Enter to send · ⌘K for a new chat"}</p>
+      <p className={s.footnote}>{stopping ? "停止中，已完成的步骤会保留。" : running ? "运行中，切换页面不会中断。" : "Enter 发送 · ⌘K 新对话"}</p>
     </footer>
   );
 }

@@ -67,7 +67,7 @@ export function stopJob(key: string) {
 }
 async function cancel(job: Job) {
   try { await cancelRun(job.live.runId); }
-  catch (e) { patch(job, {stopping:false, live:{...job.live,error:"Could not stop: " + errMsg(e)}}); }
+  catch (e) { patch(job, {stopping:false, live:{...job.live,error:"停止失败：" + errMsg(e)}}); }
 }
 
 export type Settlement = { id: string; error: string; query: string };
@@ -122,7 +122,7 @@ function launch(job: Job, request?: Parameters<typeof streamRun>[0], model = "")
         try { result = (await getRun(job.live.runId)).run_id; } catch { /* report original error */ }
       }
     }
-    settled.set(job.key,{id:result,error:result ? "" : error || job.live.error || "No result received",query:job.live.query});
+    settled.set(job.key,{id:result,error:result ? "" : error || job.live.error || "未收到结果",query:job.live.query});
     if (settled.size > 50) settled.delete(settled.keys().next().value!);
     owners.delete(job.key);
     jobs = jobs.filter(j => j.key !== job.key);

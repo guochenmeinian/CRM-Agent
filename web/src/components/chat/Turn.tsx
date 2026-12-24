@@ -5,6 +5,7 @@ import { motion } from "motion/react";
 import ContextUsage from "./ContextUsage";
 import type { ContextStep, RunRecord } from "@/lib/api";
 import { sourcesOf } from "@/lib/sources";
+import { runError, valueText, verdictOf } from "@/lib/plain";
 import { fmtMs, num } from "@/lib/tools";
 import Icon from "../ui/Icon";
 import Markdown from "../ui/Markdown";
@@ -23,13 +24,6 @@ export type Live = {
   runId: string;
   query: string;
 };
-
-/** The score in words. The exact metrics are in the Score tab. */
-function verdict(r: RunRecord): { text: string; ok: boolean } {
-  const score = Number(r.score ?? 0);
-  if (r.reward && typeof r.reward === "object") return { text: `${Math.round(score * 100)}% word overlap with the expected answer`, ok: score > 0 };
-  return score >= 1 ? { text: "Correct", ok: true } : { text: "Wrong answer", ok: false };
-}
 
 /** A run that ended early has no answer. Show what it was writing. */
 function unfinished(r: RunRecord): string {
@@ -80,30 +74,28 @@ export default function Turn({
   const working = steps.some((st) => st.calls.length);
   const elapsed = r ? r.ms : now - (live?.started ?? now);
   const stopped = r?.error === "Stopped";
-  const reply = !r ? "" : !r.answer ? (r.error ? unfinished(r) : "") : r.free ? r.answer : `\`${r.answer}\``;
+  const reply = !r ? "" : !r.answer ? (r.error ? unfinished(r) : "") : r.free ? r.answer : valueText(r.answer, r.task);
   const shown = useTyped(done ? reply : draft, !done || !!still, seen);
   const sources = r?.free ? sourcesOf([r.calls]).filter((x) => r.calls.some((c) => c.seq === x.call.seq)) : [];
   const waiting = !done && (!draft && !working);
-  const badge = r && !r.free && r.score != null ? verdict(r) : null;
+  const badge = r && !r.free && r.score != null ? verdictOf(r, r.gt_answer ?? [null]) : null;
 
   return (
     <article className={`${s.answer} ${still ? s.calm : ""}`}>
       <div className={s.answerHead}>
         {!done ? (
-          waiting && <span className={s.wait}><i className={s.orb} /><span className={s.thinking}>Reading the question…</span></span>
+          waiting && <span className={s.wait}><i className={s.orb} /><span className={s.thinking}>正在阅读问题…</span></span>
         ) : r.error ? (
           <span className={`${s.badge} ${stopped ? s.badgeQuiet : s.badgeWarn}`}>
             <Icon name={stopped ? "stop" : "alert"} size={12} />
-            {stopped ? "Stopped by you" : "The run failed"}
+            {stopped ? "已停止" : "运行失败"}
           </span>
         ) : !r.completed && !r.free ? (
-          <span className={`${s.badge} ${s.badgeWarn}`}>No answer submitted</span>
+          <span className={`${s.badge} ${s.badgeWarn}`}>未提交答案</span>
         ) : null}
       </div>
 
       <Trace steps={steps} done={done} live={!!live || !!still} quiet={!!draft || waiting} elapsed={elapsed} />
-
-      <ContextUsage rows={r?.agent_info?.contextSteps ?? live?.contextSteps} />
 
       {!done && draft && (
         <div className={`${s.answerBody} ${s.writing}`}>
@@ -121,7 +113,7 @@ export default function Turn({
           {r.free && r.calls.filter(c => c.tool === "chart" && c.ok).map(c => <ResultChart key={c.seq} call={c} onSource={onSources} />)}
           {sources.length > 0 && onSources && (
             <div className={s.sources}>
-              <span>Built from</span>
+              <span>数据来源</span>
               {sources.map((x, i) => (
                 <motion.button key={x.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(0.4, i * 0.05) }} onClick={() => onSources(x.id)} title={x.title}>
                   <Icon name={x.icon} size={12} />
@@ -131,34 +123,35 @@ export default function Turn({
               ))}
             </div>
           )}
-          {r.error && !stopped && <div className={s.errBox}>{r.error}</div>}
+          {r.error && !stopped && <div className={s.errBox}>{runError(r.error)}</div>}
           {!shown.typing && badge && (
             <div className={s.effects}>
-              <button className={`${s.effect} ${badge.ok ? s.effectOk : s.effectBad}`} onClick={onTests}>
-                <Icon name={badge.ok ? "check" : "alert"} size={12} />
-                {badge.text}
+              <button className={`${s.effect} ${badge.tone === "ok" ? s.effectOk : badge.tone === "bad" ? s.effectBad : ""}`} onClick={onTests}>
+                <Icon name={badge.tone === "ok" ? "check" : badge.tone === "bad" ? "x" : "activity"} size={12} />
+                {badge.title}
               </button>
+              <span className={s.why}>{badge.why}</span>
             </div>
           )}
           {!shown.typing && <div className={s.actions}>
             <button onClick={() => copy(r.answer || reply)} disabled={!reply}>
               <Icon name={copied ? "check" : "copy"} size={14} />
-              {copied ? "Copied" : "Copy"}
+              {copied ? "已复制" : "复制"}
             </button>
             {last && r.error && onRetry && (
               <button onClick={onRetry}>
                 <Icon name="refresh" size={14} />
-                Try again
+                重试
               </button>
             )}
             <button onClick={onLog}>
               <Icon name="activity" size={14} />
-              Full log
+              模型看到的全部内容
             </button>
             <small className={s.elapsed}>
               {[
                 fmtMs(r.ms),
-                `${r.steps} ${r.steps === 1 ? "step" : "steps"}`,
+                `调用模型 ${r.steps} 次`,
                 r.tokens?.prompt ? `${num(r.tokens.prompt + r.tokens.output)} tokens` : "",
                 r.cost ? `$${r.cost.toFixed(4)}` : "",
               ]
@@ -168,6 +161,7 @@ export default function Turn({
           </div>}
         </div>
       )}
+      <ContextUsage rows={r?.agent_info?.contextSteps ?? live?.contextSteps} />
     </article>
   );
 }
